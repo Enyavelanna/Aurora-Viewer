@@ -94,6 +94,49 @@ pub(crate) fn chat_colors(aurora: ColorSettings) -> ColorSettings {
     }
 }
 
+/// Aurora's old default of a recoloured chat colour (`#RRGGBB`, opaque).
+const fn aurora(v: u32) -> Rgba {
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8, 255]
+}
+
+/// A saved colour still at Aurora's old default takes Vulpex's
+/// (`vulpex::settings::sanitize`, at each load). The mention pills and
+/// their text change together, only when all three are still Aurora's, so
+/// Graphite text never lands on a pill the user chose, nor amber on Copper.
+pub(crate) fn upgrade_chat_colors(k: &mut ColorSettings) {
+    let new = ColorSettings::default();
+    if k.mention_residents == aurora(0x8B5CF6) && k.mention_me == aurora(0x4F46E5) && k.mention_text == aurora(0xFCD34D) {
+        k.mention_residents = new.mention_residents;
+        k.mention_me = new.mention_me;
+        k.mention_text = new.mention_text;
+    }
+    macro_rules! upgrade {
+        ($($field:ident = $old:expr),* $(,)?) => {
+            $(if k.$field == aurora($old) {
+                k.$field = new.$field;
+            })*
+        };
+    }
+    upgrade!(
+        tag_friend = 0x818CF8,
+        tag_muted = 0x6F7BA0,
+        tag_match = 0xE8EDFB,
+        tag_mismatch = 0xE8EDFB,
+        map_me = 0x8B5CF6,
+        map_friend = 0x818CF8,
+        map_muted = 0x6F7BA0,
+        chat_mine = 0x9AA6C6,
+        chat_others = 0xE8EDFB,
+        chat_friends = 0x818CF8,
+        chat_muted = 0x6F7BA0,
+        chat_system = 0x9AA6C6,
+        chat_object_im = 0xA78BFA,
+        chat_urls = 0x5EEAD4,
+        chat_slurl = 0x5EEAD4,
+        sender_avatar = 0xC4B5FD,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use crate::theme::{Theme, hex};
@@ -158,6 +201,51 @@ mod tests {
         }
         assert!(contrast(c(k.mention_text), c(k.mention_me)) >= 4.5);
         assert!(contrast(c(k.mention_text), c(k.mention_residents)) >= 4.5);
+    }
+
+    /// A profile saved by Aurora takes the Vulpex colours where it kept
+    /// Aurora's defaults, and keeps the ones its user chose.
+    #[test]
+    fn a_saved_aurora_profile_takes_the_brand_colours() {
+        use super::{aurora, upgrade_chat_colors};
+        let new = crate::settings::ColorSettings::default();
+        let mut k = crate::settings::ColorSettings {
+            sender_avatar: aurora(0xC4B5FD),
+            map_me: aurora(0x8B5CF6),
+            chat_urls: aurora(0x5EEAD4),
+            mention_residents: aurora(0x8B5CF6),
+            mention_me: aurora(0x4F46E5),
+            mention_text: aurora(0xFCD34D),
+            // the user's own choices
+            chat_friends: [10, 200, 30, 255],
+            tag_friend: aurora(0x818CF8),
+            ..new
+        };
+        upgrade_chat_colors(&mut k);
+        assert_eq!(k.sender_avatar, new.sender_avatar);
+        assert_eq!(k.map_me, new.map_me);
+        assert_eq!(k.chat_urls, new.chat_urls);
+        assert_eq!(k.tag_friend, new.tag_friend);
+        assert_eq!(
+            (k.mention_residents, k.mention_me, k.mention_text),
+            (new.mention_residents, new.mention_me, new.mention_text)
+        );
+        assert_eq!(k.chat_friends, [10, 200, 30, 255], "a chosen colour stays");
+        // a chosen mention pill keeps Aurora's other pill and amber text
+        let mut k = crate::settings::ColorSettings {
+            mention_residents: [20, 60, 120, 255],
+            mention_me: aurora(0x4F46E5),
+            mention_text: aurora(0xFCD34D),
+            ..new
+        };
+        upgrade_chat_colors(&mut k);
+        assert_eq!(k.mention_text, aurora(0xFCD34D));
+        assert_eq!(k.mention_me, aurora(0x4F46E5));
+        assert_eq!(k.mention_residents, [20, 60, 120, 255]);
+        // the defaults stay as they are
+        let mut k = new;
+        upgrade_chat_colors(&mut k);
+        assert_eq!(k, new);
     }
 
     #[test]
