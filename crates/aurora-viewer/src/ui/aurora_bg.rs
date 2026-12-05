@@ -82,6 +82,8 @@ pub fn frosted_pane(p: &Palette, screen: Rect, t: f32, pane: Rect, lights: Vec<S
 /// `visible`: the part of `rect` that will show (the flakes elsewhere are
 /// skipped).
 fn shapes(p: &Palette, rect: Rect, visible: Rect, t: f32, alpha: f32, soft: bool, snow: f32) -> Vec<Shape> {
+    // Vulpex: the sky in the brand's colours
+    let p = &crate::vulpex::brand::sky(p);
     let mut out = Vec::new();
     let a = alpha.clamp(0.0, 1.0);
     // the flakes fade with the sky
