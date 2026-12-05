@@ -925,6 +925,12 @@ impl MiniMap {
                 (opacity * 255.0).round() as u8,
             ))
             .inner_margin(egui::Margin::same(2));
+        // Vulpex: the tactical radar is a disc over the world, nothing behind it
+        let frame = if crate::combat::tactical_map::active(&opts.tactical) {
+            crate::combat::tactical_map::frame(frame)
+        } else {
+            frame
+        };
         // like the floaters, it keeps its corner when the viewer window
         // changes size and snaps to the other windows
         super::widgets::bare_window(
@@ -1383,7 +1389,8 @@ impl MiniMap {
 
         // --- camera cone: points up when rotating, else along the camera ---
         let hfov = cam.hfov.clamp(0.1, PI * 0.95);
-        let radius = cam.far * ppm;
+        // (the radar's cone stops at the edge of its disc)
+        let radius = if tac { (cam.far * ppm).min(radar_r) } else { cam.far * ppm };
         let heading = cam.dir.y.atan2(cam.dir.x) + rot;
         let steps = ((hfov * 40.0 / TAU).round() as usize).max(1);
         let apex = view.to_screen(camera.0, camera.1);

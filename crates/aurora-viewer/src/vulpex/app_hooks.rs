@@ -193,10 +193,10 @@ impl App {
                 };
             }
             if std::env::var("AURORA_DEMO_COMBAT").is_ok_and(|value| value == "radar") {
-                // The tactical radar zoomed in (about 12 m to the edge of its
-                // disc): the farther demo avatars become pins on the bezel. A
+                // The tactical radar zoomed in (about 7 m to the edge of its
+                // disc): the demo avatars past it become pins on the bezel. A
                 // demo never saves its settings.
-                self.settings.maps.mini_scale = 1800.0;
+                self.settings.maps.mini_scale = 3000.0;
             }
             if std::env::var("AURORA_DEMO_COMBAT").is_ok_and(|value| value == "callouts") {
                 let (x, y) = ui::minimap::to_global(&self.world, self.world.agent.position);

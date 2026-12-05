@@ -87,7 +87,7 @@ const APRICOT: Color32 = Color32::from_rgb(255, 209, 168);
 const CHALK: Color32 = Color32::from_rgb(250, 245, 239);
 const PLATE: Color32 = Color32::from_rgba_premultiplied(20, 22, 25, 220);
 const OUTLINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 200);
-const BEZEL: Color32 = Color32::from_rgb(10, 11, 13);
+const BEZEL: Color32 = Color32::from_rgba_premultiplied(9, 10, 12, 225);
 const RANGE: Color32 = Color32::from_rgba_premultiplied(60, 35, 21, 60);
 
 /// The width of the compass bezel around the radar disc, in points.
@@ -329,7 +329,9 @@ impl Cache {
     /// the danger zones.
     pub(crate) fn under(&mut self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &mut Settings, now: Instant) {
         self.pins.clear();
-        painter.rect_filled(rect, 0.0, GROUND);
+        // the disc only: past it the world shows through
+        let (c, radius) = (view.center, radar_radius(rect));
+        painter.circle_filled(c, radius, GROUND);
         grid(painter, view, rect, world);
         range_rings(painter, view, rect);
         let z = world.agent.position.z;
@@ -341,6 +343,10 @@ impl Cache {
             for b in self.blocks.iter().filter(|b| level(b.bottom, b.top, z, band) == wanted) {
                 let pts: Vec<Pos2> = b.outline.iter().map(|p| view.to_screen(p[0], p[1])).collect();
                 if pts.len() < 3 || !Rect::from_points(&pts).intersects(rect) {
+                    continue;
+                }
+                let pts = clip_to_disc(pts, c, radius);
+                if pts.len() < 3 {
                     continue;
                 }
                 match wanted {
@@ -363,15 +369,16 @@ impl Cache {
                 view.to_screen(d.position[0], d.position[1]),
                 DANGER_RADIUS_M * view.ppm,
                 fade,
+                (c, radius),
             );
         }
     }
 
-    /// Over everything: the bezel round the disc and its pins, the frame's
-    /// corners, the scale, your cell and the markers of the other levels.
+    /// Over everything: the bezel round the disc and its pins, then, at the
+    /// bottom of the disc, your cell with the radar's range and the markers
+    /// of the other levels. Nothing is drawn past the bezel.
     pub(crate) fn over(&self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &Settings) {
         bezel(painter, view, rect);
-        range_chip(painter, rect, view.ppm);
         let (c, radius) = (view.center, radar_radius(rect));
         let font = FontId::proportional(9.0);
         for pin in &self.pins {
@@ -386,30 +393,17 @@ impl Cache {
             painter.text(at, Align2::CENTER_CENTER, &text, font.clone(), pin.color);
         }
 
-        let corner = 16.0_f32.min(rect.width() * 0.15);
-        let stroke = Stroke::new(3.0, COPPER);
-        let r = rect.shrink(1.5);
-        for (at, dx, dy) in [
-            (r.left_top(), 1.0, 1.0),
-            (r.right_top(), -1.0, 1.0),
-            (r.right_bottom(), -1.0, -1.0),
-            (r.left_bottom(), 1.0, -1.0),
-        ] {
-            painter.add(Shape::line(
-                vec![at + vec2(0.0, dy * corner), at, at + vec2(dx * corner, 0.0)],
-                stroke,
-            ));
-        }
-
         let me = world.agent.position;
         let size_y = world
             .main_region
             .and_then(|h| world.regions.get(&h))
             .map_or(256, |r| r.heightmap.size_y.max(256));
-        let small = FontId::proportional(11.0);
-        let mut y = rect.top() + 6.0;
-        let cell = cell_name(me.x, me.y, size_y);
-        y = chip(painter, pos2(rect.left() + 6.0, y), &cell, CHALK, &small).bottom() + 3.0;
+        let small = FontId::proportional(10.0);
+        // stacked upwards from the bottom of the disc
+        let mut y = c.y + radius - 4.0;
+        let range = tr!("tactical-map-meters", value = format!("{:.0}", radius / view.ppm.max(1e-3)));
+        let cell = format!("{} · {range}", cell_name(me.x, me.y, size_y));
+        y = chip(painter, pos2(c.x, y), &cell, CHALK, &small).top() - 2.0;
 
         let band = band(cfg);
         let (mut above, mut below) = (None::<f32>, None::<f32>);
@@ -425,11 +419,11 @@ impl Cache {
         }
         if let Some(d) = above {
             let text = tr!("tactical-map-build-above", distance = format!("{d:.0}"));
-            y = chip(painter, pos2(rect.left() + 6.0, y), &text, APRICOT, &small).bottom() + 3.0;
+            y = chip(painter, pos2(c.x, y), &text, APRICOT, &small).top() - 2.0;
         }
         if let Some(d) = below {
             let text = tr!("tactical-map-build-below", distance = format!("{d:.0}"));
-            chip(painter, pos2(rect.left() + 6.0, y), &text, APRICOT, &small);
+            chip(painter, pos2(c.x, y), &text, APRICOT, &small);
         }
     }
 }
@@ -526,11 +520,12 @@ fn range_rings(painter: &egui::Painter, view: &View, rect: Rect) {
     }
 }
 
-/// Everything past the disc hidden under the bezel, and the compass on it:
-/// a tick every 10°, a longer one every 45°, N E S W turned with the map.
+/// The bezel round the disc, the one band the radar darkens past it, and
+/// the compass on it: a tick every 10°, a longer one every 45°, N E S W
+/// turned with the map.
 fn bezel(painter: &egui::Painter, view: &View, rect: Rect) {
     let (c, radius) = (view.center, radar_radius(rect));
-    let outer = rect.width().hypot(rect.height()) + 4.0;
+    let outer = radius + BEZEL_W;
     let steps = 96;
     let mut mesh = egui::Mesh::default();
     for i in 0..=steps {
@@ -546,7 +541,7 @@ fn bezel(painter: &egui::Painter, view: &View, rect: Rect) {
     }
     painter.add(Shape::mesh(mesh));
     painter.circle_stroke(c, radius, Stroke::new(1.5, COPPER));
-    painter.circle_stroke(c, radius + BEZEL_W - 2.0, Stroke::new(1.0, COPPER.gamma_multiply(0.35)));
+    painter.circle_stroke(c, outer, Stroke::new(1.0, COPPER.gamma_multiply(0.5)));
     for deg in (0..360).step_by(10) {
         let u = screen_dir(view, (deg as f32).to_radians());
         let long = deg % 45 == 0;
@@ -575,15 +570,86 @@ fn bezel(painter: &egui::Painter, view: &View, rect: Rect) {
     }
 }
 
-/// The lettered grid of the sim you are on, and the cell names when the
-/// cells are big enough to hold them.
+/// The segment `a`–`b` cut to the disc of `c` and `r`, if any of it lies
+/// inside.
+pub(crate) fn clip_segment(c: Pos2, r: f32, a: Pos2, b: Pos2) -> Option<[Pos2; 2]> {
+    let d = b - a;
+    let f = a - c;
+    let qa = d.dot(d);
+    if qa < 1e-9 {
+        return (f.length() <= r).then_some([a, b]);
+    }
+    let qb = 2.0 * f.dot(d);
+    let qc = f.dot(f) - r * r;
+    let disc = qb * qb - 4.0 * qa * qc;
+    if disc <= 0.0 {
+        return None;
+    }
+    let root = disc.sqrt();
+    let t0 = ((-qb - root) / (2.0 * qa)).max(0.0);
+    let t1 = ((-qb + root) / (2.0 * qa)).min(1.0);
+    (t0 < t1).then(|| [a + d * t0, a + d * t1])
+}
+
+/// The disc of `c` and `r` as a polygon fine enough for the map (64 sides),
+/// counter-clockwise on screen.
+fn disc_polygon(c: Pos2, r: f32) -> Vec<Pos2> {
+    (0..64)
+        .map(|i| {
+            let a = -(i as f32) / 64.0 * std::f32::consts::TAU;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect()
+}
+
+/// A convex outline cut to the disc of `c` and `r` (Sutherland–Hodgman
+/// against `disc_polygon`); empty when it lies outside.
+pub(crate) fn clip_to_disc(points: Vec<Pos2>, c: Pos2, r: f32) -> Vec<Pos2> {
+    if points.iter().all(|p| p.distance(c) <= r) {
+        return points;
+    }
+    let edges = disc_polygon(c, r);
+    // inside: on the same side of each edge as the centre
+    let side = |a: Pos2, b: Pos2, p: Pos2| (b - a).x * (p - a).y - (b - a).y * (p - a).x;
+    let mut out = points;
+    for i in 0..edges.len() {
+        let (a, b) = (edges[i], edges[(i + 1) % edges.len()]);
+        let centre = side(a, b, c).signum();
+        let input = std::mem::take(&mut out);
+        let n = input.len();
+        for j in 0..n {
+            let (p, q) = (input[j], input[(j + 1) % n]);
+            let (sp, sq) = (side(a, b, p) * centre, side(a, b, q) * centre);
+            if sp >= 0.0 {
+                out.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let t = sp / (sp - sq);
+                out.push(p + (q - p) * t);
+            }
+        }
+        if out.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// The lettered grid of the sim you are on, cut to the disc, and the cell
+/// names when the cells are big enough to hold them.
 fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
     let px = (CELL as f32) * view.ppm;
     if px < 12.0 {
         return;
     }
+    let (disc_c, disc_r) = (view.center, radar_radius(rect));
     let stroke = Stroke::new(1.0, GRID);
     let font = FontId::proportional(10.0);
+    let line = |a: Pos2, b: Pos2| {
+        if let Some(seg) = clip_segment(disc_c, disc_r, a, b) {
+            painter.line_segment(seg, stroke);
+        }
+    };
     for r in world.regions.values().filter(|r| Some(r.handle) == world.main_region) {
         let (ox, oy) = aurora_net::handle_to_origin(r.handle);
         let (w, h) = (r.heightmap.size_x.max(256) as f64, r.heightmap.size_y.max(256) as f64);
@@ -600,11 +666,11 @@ fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
         let (cols, rows) = ((w / CELL).ceil() as usize, (h / CELL).ceil() as usize);
         for c in 0..=cols {
             let x = ox + (c as f64 * CELL).min(w);
-            painter.line_segment([view.to_screen(x, oy), view.to_screen(x, oy + h)], stroke);
+            line(view.to_screen(x, oy), view.to_screen(x, oy + h));
         }
         for row in 0..=rows {
             let y = oy + (row as f64 * CELL).min(h);
-            painter.line_segment([view.to_screen(ox, y), view.to_screen(ox + w, y)], stroke);
+            line(view.to_screen(ox, y), view.to_screen(ox + w, y));
         }
         if px < 48.0 {
             continue;
@@ -612,22 +678,28 @@ fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
         for c in 0..cols {
             for row in 0..rows {
                 let (x0, y1) = (ox + c as f64 * CELL, oy + ((row + 1) as f64 * CELL).min(h));
-                let center = view.to_screen(x0 + CELL * 0.5, y1 - CELL * 0.5);
-                if !rect.expand(px).contains(center) {
+                let at = view.to_screen(x0 + 2.0, y1 - 2.0);
+                if at.distance(disc_c) > disc_r - 12.0 {
                     continue;
                 }
                 let name = format!("{}{}", column_letters(c), rows - row);
-                painter.text(view.to_screen(x0 + 2.0, y1 - 2.0), Align2::LEFT_TOP, name, font.clone(), GRID_TEXT);
+                painter.text(at, Align2::LEFT_TOP, name, font.clone(), GRID_TEXT);
             }
         }
     }
 }
 
-/// A hatched, fading disk where someone died.
-fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32) {
+/// A hatched, fading disk where someone died, cut to the radar's `disc`.
+fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32, disc: (Pos2, f32)) {
     let r = r.max(10.0);
+    if c.distance(disc.0) > r + disc.1 {
+        return;
+    }
     let fade = fade.clamp(0.0, 1.0);
-    painter.circle_filled(c, r, HOSTILE.gamma_multiply(0.12 * fade));
+    let fill = clip_to_disc(disc_polygon(c, r), disc.0, disc.1);
+    if fill.len() >= 3 {
+        painter.add(Shape::convex_polygon(fill, HOSTILE.gamma_multiply(0.12 * fade), Stroke::NONE));
+    }
     let hatch = Stroke::new(1.5, HOSTILE.gamma_multiply(0.45 * fade));
     let step = 7.0;
     let (dir, normal) = (vec2(1.0, -1.0).normalized(), vec2(1.0, 1.0).normalized());
@@ -635,38 +707,50 @@ fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32) {
     while d < r {
         let half = (r * r - d * d).max(0.0).sqrt();
         let mid = c + normal * d;
-        painter.line_segment([mid - dir * half, mid + dir * half], hatch);
+        if let Some(seg) = clip_segment(disc.0, disc.1, mid - dir * half, mid + dir * half) {
+            painter.line_segment(seg, hatch);
+        }
         d += step;
     }
-    let mut ring: Vec<Pos2> = (0..=48)
+    // the dashed edge, in the runs that lie inside the disc
+    let ring: Vec<Pos2> = (0..=48)
         .map(|i| {
             let a = i as f32 / 48.0 * std::f32::consts::TAU;
             c + vec2(a.cos(), a.sin()) * r
         })
         .collect();
-    ring.dedup();
-    painter.extend(Shape::dashed_line(&ring, Stroke::new(1.2, HOSTILE.gamma_multiply(fade)), 4.0, 3.0));
+    let edge = Stroke::new(1.2, HOSTILE.gamma_multiply(fade));
+    let mut run: Vec<Pos2> = Vec::new();
+    for p in ring {
+        if p.distance(disc.0) <= disc.1 {
+            run.push(p);
+        } else if run.len() > 1 {
+            painter.extend(Shape::dashed_line(&std::mem::take(&mut run), edge, 4.0, 3.0));
+        } else {
+            run.clear();
+        }
+    }
+    if run.len() > 1 {
+        painter.extend(Shape::dashed_line(&run, edge, 4.0, 3.0));
+    }
 }
 
-/// The radar's range, from you to the edge of the disc, in the bottom
-/// right corner (the range rings carry the rest of the scale).
-fn range_chip(painter: &egui::Painter, rect: Rect, ppm: f32) {
-    let metres = radar_radius(rect) / ppm.max(1e-3);
-    let text = tr!("tactical-map-meters", value = format!("{metres:.0}"));
-    let font = FontId::proportional(11.0);
-    let galley = painter.layout_no_wrap(text.to_string(), font, COPPER);
-    let size = galley.size() + vec2(10.0, 4.0);
-    let at = rect.right_bottom() - size - vec2(6.0, 6.0);
-    painter.rect_filled(Rect::from_min_size(at, size), 0.0, PLATE);
-    painter.galley(at + vec2(5.0, 2.0), galley, COPPER);
+/// The window behind the radar: nothing past the disc, so that the world
+/// shows round it (no fill, no shadow, no border).
+pub(crate) fn frame(frame: egui::Frame) -> egui::Frame {
+    frame
+        .fill(Color32::TRANSPARENT) // theme-guard: content — the radar is a disc over the world, nothing behind its corners
+        .shadow(egui::Shadow::NONE)
+        .stroke(Stroke::NONE)
 }
 
-/// A label on a dark plate, its top left at `at`.
+/// A label on a dark plate, the middle of its bottom edge at `at`.
 fn chip(painter: &egui::Painter, at: Pos2, text: &str, color: Color32, font: &FontId) -> Rect {
     let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
-    let rect = Rect::from_min_size(at, galley.size() + vec2(10.0, 4.0));
+    let size = galley.size() + vec2(10.0, 4.0);
+    let rect = Rect::from_min_size(at - vec2(size.x * 0.5, size.y), size);
     painter.rect_filled(rect, 0.0, PLATE);
-    painter.galley(at + vec2(5.0, 2.0), galley, color);
+    painter.galley(rect.min + vec2(5.0, 2.0), galley, color);
     rect
 }
 
@@ -863,6 +947,45 @@ mod tests {
         assert!(dir.x > 0.0 && dir.y < 0.0 && (dir.x + dir.y).abs() < 1e-5);
         // a tiny map keeps a disc
         assert_eq!(radar_radius(Rect::from_min_size(Pos2::ZERO, vec2(20.0, 20.0))), 10.0);
+    }
+
+    #[test]
+    fn grid_lines_stop_at_the_edge_of_the_disc() {
+        let c = pos2(100.0, 100.0);
+        // a line through the middle keeps its chord
+        let [a, b] = clip_segment(c, 50.0, pos2(0.0, 100.0), pos2(200.0, 100.0)).expect("a chord");
+        assert!((a.x - 50.0).abs() < 1e-3 && (b.x - 150.0).abs() < 1e-3);
+        // inside: unchanged
+        let seg = clip_segment(c, 50.0, pos2(90.0, 90.0), pos2(110.0, 110.0)).expect("inside");
+        assert_eq!(seg, [pos2(90.0, 90.0), pos2(110.0, 110.0)]);
+        // one end out: cut there
+        let [_, b] = clip_segment(c, 50.0, pos2(100.0, 100.0), pos2(100.0, 300.0)).expect("half");
+        assert!((b.y - 150.0).abs() < 1e-3);
+        // passing by, or a tangent: nothing
+        assert!(clip_segment(c, 50.0, pos2(0.0, 0.0), pos2(200.0, 0.0)).is_none());
+        assert!(clip_segment(c, 50.0, pos2(0.0, 50.0), pos2(200.0, 50.0)).is_none());
+    }
+
+    #[test]
+    fn blocks_are_cut_to_the_disc() {
+        let c = pos2(0.0, 0.0);
+        let square = |h: f32, at: Pos2| vec![at + vec2(-h, -h), at + vec2(h, -h), at + vec2(h, h), at + vec2(-h, h)];
+        // inside: kept as it is
+        assert_eq!(clip_to_disc(square(10.0, c), c, 50.0), square(10.0, c));
+        // far outside: gone
+        assert!(clip_to_disc(square(10.0, pos2(200.0, 0.0)), c, 50.0).is_empty());
+        // across the edge: every point within the disc
+        let cut = clip_to_disc(square(20.0, pos2(50.0, 0.0)), c, 50.0);
+        assert!(cut.len() >= 3);
+        assert!(cut.iter().all(|p| p.distance(c) <= 50.0 + 1e-3), "{cut:?}");
+        assert!(cut.iter().any(|p| p.x < 45.0));
+        // bigger than the disc: the disc's outline
+        let cover = clip_to_disc(square(500.0, c), c, 50.0);
+        assert!(cover.len() >= 64);
+        assert!(
+            cover.iter().all(|p| p.distance(c) <= 50.0 + 1e-3 && p.distance(c) >= 49.9),
+            "{cover:?}"
+        );
     }
 
     #[test]
