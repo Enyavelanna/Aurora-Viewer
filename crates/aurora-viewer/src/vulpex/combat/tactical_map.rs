@@ -1,0 +1,697 @@
+//! The tactical look of the mini-map, while Combat mode is on and
+//! Combat › Mini-map › Tactical look is switched on.
+//!
+//! Terrain and map tiles say little about cover where fights happen (builds
+//! and skyboxes), so this look leaves them out: a plain dark ground, the
+//! outlines of the blocks around you (solid at your level, dashed above you,
+//! faint below you), a lettered grid anchored to each region so that a squad
+//! can call a cell ("C3"), contacts in hostile and ally colours with a short
+//! tag, and the places of recent deaths as danger zones.
+//!
+//! Only your level is drawn: `Settings::level_band` metres above and below
+//! you (100 by default). A sim with two groups of builds at different
+//! heights (a ground build and a skybox) shows one of them, with a marker
+//! saying how far the other one is. Avatars past the band are drawn hollow,
+//! with their height difference.
+//!
+//! Vulpex only: Firestorm has no such map. It draws what the viewer already
+//! knows and writes nothing anywhere. Aurora's `ui::minimap::MiniMap::draw`
+//! calls in through short hooks (`active`, `Cache::under`, `contact`, `me`,
+//! `Cache::over`).
+use super::tactical::Settings;
+use crate::{ui::minimap::View, world::World};
+use aurora_i18n::tr;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+/// The look of the mini-map in Combat mode.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Style {
+    /// Aurora's map, with the Combat dots, pings and markers.
+    Classic,
+    /// This module's map.
+    #[default]
+    Tactical,
+}
+
+/// The default and the bounds of `Settings::level_band`, in metres.
+pub(crate) const LEVEL_BAND: f32 = 100.0;
+pub(crate) const LEVEL_BAND_MIN: f32 = 5.0;
+pub(crate) const LEVEL_BAND_MAX: f32 = 500.0;
+
+/// Above your feet and below your head: the slice of a block that makes it
+/// stand at your level (the avatar's position is its middle, about 0.9 m
+/// above the feet). A floor under you stays "below".
+const FEET: f32 = 0.6;
+const HEAD: f32 = 1.0;
+/// Blocks smaller than this on every side are left out: props, not cover.
+const MIN_SIDE: f32 = 1.0;
+/// A build past the band is named by the marker only from this size up.
+const BUILD_SIDE: f32 = 4.0;
+/// Beyond the band, how much farther blocks are still gathered for the
+/// marker of the other level.
+const MARKER_REACH: f32 = 400.0;
+const MAX_BLOCKS: usize = 8000;
+const REFRESH: Duration = Duration::from_millis(500);
+const RECENTER_M: f64 = 8.0;
+/// Grid cells, in metres, anchored to the south-west corner of each region.
+pub(crate) const CELL: f64 = 32.0;
+/// How long the place of a death stays a danger zone, and its radius.
+const DANGER_SECONDS: f32 = 45.0;
+const DANGER_RADIUS_M: f32 = 12.0;
+
+const FLAGS_PHANTOM: u32 = 1 << 10;
+const FLAGS_TEMPORARY_ON_REZ: u32 = 1 << 29;
+
+// theme-guard: content — the tactical map's own colours, over its own dark ground (Vulpex brand: Graphite, Chalk, Copper, Apricot)
+const GROUND: Color32 = Color32::from_rgb(15, 17, 20);
+const GRID: Color32 = Color32::from_rgba_premultiplied(29, 29, 28, 30);
+const GRID_TEXT: Color32 = Color32::from_rgb(168, 162, 156);
+const BLOCK_FILL: Color32 = Color32::from_rgb(58, 63, 70);
+const BLOCK_EDGE: Color32 = Color32::from_rgb(201, 195, 188);
+const BELOW_FILL: Color32 = Color32::from_rgb(34, 38, 43);
+const ABOVE_EDGE: Color32 = Color32::from_rgba_premultiplied(118, 114, 110, 150);
+pub(crate) const HOSTILE: Color32 = Color32::from_rgb(255, 90, 90);
+const COPPER: Color32 = Color32::from_rgb(241, 139, 83);
+const APRICOT: Color32 = Color32::from_rgb(255, 209, 168);
+const CHALK: Color32 = Color32::from_rgb(250, 245, 239);
+const PLATE: Color32 = Color32::from_rgba_premultiplied(20, 22, 25, 220);
+const OUTLINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 200);
+
+/// Whether the mini-map takes the tactical look this frame.
+pub(crate) fn active(cfg: &Settings) -> bool {
+    cfg.available() && cfg.map_style == Style::Tactical
+}
+
+/// `Settings::level_band`, within bounds whatever the file said.
+pub(crate) fn band(cfg: &Settings) -> f32 {
+    if cfg.level_band.is_finite() {
+        cfg.level_band.clamp(LEVEL_BAND_MIN, LEVEL_BAND_MAX)
+    } else {
+        LEVEL_BAND
+    }
+}
+
+/// Where a block stands against your height.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum Level {
+    Below,
+    Here,
+    Above,
+    /// Past the band: another level, not drawn.
+    Hidden,
+}
+
+/// `bottom` and `top` of a block against `z`, the avatar's height.
+pub(crate) fn level(bottom: f32, top: f32, z: f32, band: f32) -> Level {
+    if bottom > z + band || top < z - band {
+        Level::Hidden
+    } else if bottom > z + HEAD {
+        Level::Above
+    } else if top < z - FEET {
+        Level::Below
+    } else {
+        Level::Here
+    }
+}
+
+/// One block seen from above: the outline of its box, in global metres,
+/// and its height span (region metres).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Block {
+    pub outline: Vec<[f64; 2]>,
+    pub bottom: f32,
+    pub top: f32,
+    pub side: f32,
+    area: f32,
+}
+
+/// The box of a prim (`scale`, turned by `rotation` around `position`) seen
+/// from above: its outline (render metres) and its lowest and highest point.
+pub(crate) fn footprint(position: Vec3, rotation: Quat, scale: Vec3) -> (Vec<[f64; 2]>, f32, f32) {
+    let mut points = Vec::with_capacity(8);
+    let (mut bottom, mut top) = (f32::MAX, f32::MIN);
+    for corner in 0..8 {
+        let unit = Vec3::new(
+            if corner & 1 == 0 { -0.5 } else { 0.5 },
+            if corner & 2 == 0 { -0.5 } else { 0.5 },
+            if corner & 4 == 0 { -0.5 } else { 0.5 },
+        );
+        let p = position + rotation * (unit * scale);
+        bottom = bottom.min(p.z);
+        top = top.max(p.z);
+        points.push([p.x as f64, p.y as f64]);
+    }
+    (convex_hull(points), bottom, top)
+}
+
+/// The convex outline of `points`, counter-clockwise (Andrew's monotone chain).
+pub(crate) fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    points.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+    if points.len() < 3 {
+        return points;
+    }
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut hull: Vec<[f64; 2]> = Vec::with_capacity(points.len() * 2);
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(points.iter())
+        } else {
+            Box::new(points.iter().rev())
+        };
+        for &p in iter {
+            while hull.len() >= start + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 1e-9 {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
+}
+
+fn area(outline: &[[f64; 2]]) -> f32 {
+    let n = outline.len();
+    let twice: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    (twice.abs() * 0.5) as f32
+}
+
+/// The column letters of a grid cell: A to Z, then AA, AB…
+pub(crate) fn column_letters(mut column: usize) -> String {
+    let mut out = Vec::new();
+    loop {
+        out.push(b'A' + (column % 26) as u8);
+        if column < 26 {
+            break;
+        }
+        column = column / 26 - 1;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The name of the cell at `local` (region metres) in a region `size_y`
+/// metres deep: columns from the west (A), rows from the north (1), so that
+/// it reads like a printed map.
+pub(crate) fn cell_name(local_x: f32, local_y: f32, size_y: u32) -> String {
+    let rows = (size_y as f64 / CELL).ceil().max(1.0) as usize;
+    let column = (local_x.max(0.0) as f64 / CELL) as usize;
+    let from_south = ((local_y.max(0.0) as f64 / CELL) as usize).min(rows - 1);
+    format!("{}{}", column_letters(column), rows - from_south)
+}
+
+/// A death seen in Combat: its place stays a danger zone for a while.
+#[derive(Clone, Debug)]
+pub(crate) struct Danger {
+    /// Global metres.
+    pub position: [f64; 3],
+    pub at: Instant,
+}
+
+/// After a Combat death: the place where `target` stood becomes a danger
+/// zone, when the viewer sees that avatar.
+pub(crate) fn mark_danger(cfg: &mut Settings, world: &World, target: Uuid, now: Instant) {
+    let Some((_, pos, _)) = crate::ui::minimap::avatars(world).into_iter().find(|(id, _, _)| *id == target) else {
+        return;
+    };
+    let (x, y) = crate::ui::minimap::to_global(world, pos);
+    prune_danger(&mut cfg.session.danger, now);
+    cfg.session.danger.push(Danger {
+        position: [x, y, pos.z as f64],
+        at: now,
+    });
+}
+
+fn prune_danger(danger: &mut Vec<Danger>, now: Instant) {
+    danger.retain(|d| now.duration_since(d.at).as_secs_f32() < DANGER_SECONDS);
+    // a long fight keeps the newest
+    let extra = danger.len().saturating_sub(64);
+    danger.drain(..extra);
+}
+
+/// The blocks around the map, gathered twice a second (the world's
+/// objects move little between two looks).
+#[derive(Default)]
+pub(crate) struct Cache {
+    blocks: Vec<Block>,
+    built: Option<Instant>,
+    center: (f64, f64),
+    half_m: f64,
+    z: f32,
+}
+
+impl Cache {
+    fn refresh(&mut self, world: &World, center: (f64, f64), half_m: f64, z: f32, band: f32, now: Instant) {
+        let stale = self.built.is_none_or(|t| now.duration_since(t) >= REFRESH)
+            || (self.center.0 - center.0).hypot(self.center.1 - center.1) > RECENTER_M
+            || half_m > self.half_m
+            || (z - self.z).abs() > band * 0.5;
+        if !stale {
+            return;
+        }
+        let reach = half_m * 1.25 + 16.0;
+        self.blocks = gather(world, center, reach, z, band + MARKER_REACH);
+        self.built = Some(now);
+        self.center = center;
+        self.half_m = reach;
+        self.z = z;
+    }
+
+    /// Under the avatars: the ground, the grid, the blocks of your level and
+    /// the danger zones.
+    pub(crate) fn under(&mut self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &mut Settings, now: Instant) {
+        painter.rect_filled(rect, 0.0, GROUND);
+        grid(painter, view, rect, world);
+        let z = world.agent.position.z;
+        let band = band(cfg);
+        let half_m = (rect.width().hypot(rect.height()) * 0.5 / view.ppm.max(1e-3)) as f64;
+        self.refresh(world, view.to_global(rect.center()), half_m, z, band, now);
+        // below first, then your level, then what is above as outlines
+        for wanted in [Level::Below, Level::Here, Level::Above] {
+            for b in self.blocks.iter().filter(|b| level(b.bottom, b.top, z, band) == wanted) {
+                let pts: Vec<Pos2> = b.outline.iter().map(|p| view.to_screen(p[0], p[1])).collect();
+                if pts.len() < 3 || !Rect::from_points(&pts).intersects(rect) {
+                    continue;
+                }
+                match wanted {
+                    Level::Below => painter.add(Shape::convex_polygon(pts, BELOW_FILL, Stroke::NONE)),
+                    Level::Here => painter.add(Shape::convex_polygon(pts, BLOCK_FILL, Stroke::new(1.2, BLOCK_EDGE))),
+                    _ => {
+                        let mut closed = pts;
+                        closed.push(closed[0]);
+                        painter.extend(Shape::dashed_line(&closed, Stroke::new(1.0, ABOVE_EDGE), 4.0, 3.0));
+                        continue;
+                    }
+                };
+            }
+        }
+        prune_danger(&mut cfg.session.danger, now);
+        for d in &cfg.session.danger {
+            let fade = 1.0 - now.duration_since(d.at).as_secs_f32() / DANGER_SECONDS;
+            danger_zone(
+                painter,
+                view.to_screen(d.position[0], d.position[1]),
+                DANGER_RADIUS_M * view.ppm,
+                fade,
+            );
+        }
+    }
+
+    /// Over everything: the frame's corners, the scale, your cell and the
+    /// markers of the other levels.
+    pub(crate) fn over(&self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &Settings) {
+        let corner = 16.0_f32.min(rect.width() * 0.15);
+        let stroke = Stroke::new(3.0, COPPER);
+        let r = rect.shrink(1.5);
+        for (at, dx, dy) in [
+            (r.left_top(), 1.0, 1.0),
+            (r.right_top(), -1.0, 1.0),
+            (r.right_bottom(), -1.0, -1.0),
+            (r.left_bottom(), 1.0, -1.0),
+        ] {
+            painter.add(Shape::line(
+                vec![at + vec2(0.0, dy * corner), at, at + vec2(dx * corner, 0.0)],
+                stroke,
+            ));
+        }
+        scale_bar(painter, rect, view.ppm);
+
+        let me = world.agent.position;
+        let size_y = world
+            .main_region
+            .and_then(|h| world.regions.get(&h))
+            .map_or(256, |r| r.heightmap.size_y.max(256));
+        let small = FontId::proportional(11.0);
+        let mut y = rect.top() + 6.0;
+        let cell = cell_name(me.x, me.y, size_y);
+        y = chip(painter, pos2(rect.left() + 6.0, y), &cell, CHALK, &small).bottom() + 3.0;
+
+        let band = band(cfg);
+        let (mut above, mut below) = (None::<f32>, None::<f32>);
+        for b in self.blocks.iter().filter(|b| b.side >= BUILD_SIDE) {
+            if level(b.bottom, b.top, me.z, band) != Level::Hidden {
+                continue;
+            }
+            if b.bottom > me.z {
+                above = Some(above.map_or(b.bottom - me.z, |a| a.min(b.bottom - me.z)));
+            } else {
+                below = Some(below.map_or(me.z - b.top, |a| a.min(me.z - b.top)));
+            }
+        }
+        if let Some(d) = above {
+            let text = tr!("tactical-map-build-above", distance = format!("{d:.0}"));
+            y = chip(painter, pos2(rect.left() + 6.0, y), &text, APRICOT, &small).bottom() + 3.0;
+        }
+        if let Some(d) = below {
+            let text = tr!("tactical-map-build-below", distance = format!("{d:.0}"));
+            chip(painter, pos2(rect.left() + 6.0, y), &text, APRICOT, &small);
+        }
+    }
+}
+
+/// The blocks within `reach` metres of `center` and `vertical` metres of
+/// `z`, the biggest first, as many as the map draws.
+fn gather(world: &World, center: (f64, f64), reach: f64, z: f32, vertical: f32) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let Some((ox, oy)) = world.main_origin() else {
+        return blocks;
+    };
+    for (_, o) in world.objects.iter() {
+        if o.pcode != aurora_prim::params::LL_PCODE_VOLUME || o.update_flags & (FLAGS_PHANTOM | FLAGS_TEMPORARY_ON_REZ) != 0 {
+            continue;
+        }
+        if o.scale.max_element() < MIN_SIDE || !o.scale.is_finite() {
+            continue;
+        }
+        // children follow their root; attachments and seated objects are left out
+        let (mut position, mut rotation) = (o.position, o.rotation);
+        if o.parent_id != 0 {
+            let Some(par) = world.objects.parent_of(o).and_then(|i| world.objects.get(i)) else {
+                continue;
+            };
+            if par.is_avatar() || par.parent_id != 0 {
+                continue;
+            }
+            position = par.position + par.rotation * o.position;
+            rotation = par.rotation * o.rotation;
+        }
+        let Some(off) = world.region_offset(o.key.region) else {
+            continue;
+        };
+        let position = position + off;
+        let radius = o.scale.length() * 0.5;
+        if (position.z - z).abs() > vertical + radius {
+            continue;
+        }
+        let (gx, gy) = (ox as f64 + position.x as f64, oy as f64 + position.y as f64);
+        if (gx - center.0).abs() > reach + radius as f64 || (gy - center.1).abs() > reach + radius as f64 {
+            continue;
+        }
+        let (outline, bottom, top) = footprint(position, rotation, o.scale);
+        if outline.len() < 3 {
+            continue;
+        }
+        let outline: Vec<[f64; 2]> = outline.into_iter().map(|p| [p[0] + ox as f64, p[1] + oy as f64]).collect();
+        let area = area(&outline);
+        blocks.push(Block {
+            outline,
+            bottom,
+            top,
+            side: o.scale.max_element(),
+            area,
+        });
+    }
+    blocks.sort_by(|a, b| b.area.total_cmp(&a.area));
+    blocks.truncate(MAX_BLOCKS);
+    blocks
+}
+
+/// The lettered grid of every region in view, and the cell names when the
+/// cells are big enough to hold them.
+fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
+    let px = (CELL as f32) * view.ppm;
+    if px < 12.0 {
+        return;
+    }
+    let stroke = Stroke::new(1.0, GRID);
+    let font = FontId::proportional(10.0);
+    for r in world.regions.values() {
+        let (ox, oy) = aurora_net::handle_to_origin(r.handle);
+        let (w, h) = (r.heightmap.size_x.max(256) as f64, r.heightmap.size_y.max(256) as f64);
+        let (ox, oy) = (ox as f64, oy as f64);
+        let bounds = Rect::from_points(&[
+            view.to_screen(ox, oy),
+            view.to_screen(ox + w, oy),
+            view.to_screen(ox + w, oy + h),
+            view.to_screen(ox, oy + h),
+        ]);
+        if !bounds.intersects(rect) {
+            continue;
+        }
+        let (cols, rows) = ((w / CELL).ceil() as usize, (h / CELL).ceil() as usize);
+        for c in 0..=cols {
+            let x = ox + (c as f64 * CELL).min(w);
+            painter.line_segment([view.to_screen(x, oy), view.to_screen(x, oy + h)], stroke);
+        }
+        for row in 0..=rows {
+            let y = oy + (row as f64 * CELL).min(h);
+            painter.line_segment([view.to_screen(ox, y), view.to_screen(ox + w, y)], stroke);
+        }
+        if px < 48.0 {
+            continue;
+        }
+        for c in 0..cols {
+            for row in 0..rows {
+                let (x0, y1) = (ox + c as f64 * CELL, oy + ((row + 1) as f64 * CELL).min(h));
+                let center = view.to_screen(x0 + CELL * 0.5, y1 - CELL * 0.5);
+                if !rect.expand(px).contains(center) {
+                    continue;
+                }
+                let name = format!("{}{}", column_letters(c), rows - row);
+                painter.text(view.to_screen(x0 + 2.0, y1 - 2.0), Align2::LEFT_TOP, name, font.clone(), GRID_TEXT);
+            }
+        }
+    }
+}
+
+/// A hatched, fading disk where someone died.
+fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32) {
+    let r = r.max(10.0);
+    let fade = fade.clamp(0.0, 1.0);
+    painter.circle_filled(c, r, HOSTILE.gamma_multiply(0.12 * fade));
+    let hatch = Stroke::new(1.5, HOSTILE.gamma_multiply(0.45 * fade));
+    let step = 7.0;
+    let (dir, normal) = (vec2(1.0, -1.0).normalized(), vec2(1.0, 1.0).normalized());
+    let mut d = -r + step * 0.5;
+    while d < r {
+        let half = (r * r - d * d).max(0.0).sqrt();
+        let mid = c + normal * d;
+        painter.line_segment([mid - dir * half, mid + dir * half], hatch);
+        d += step;
+    }
+    let mut ring: Vec<Pos2> = (0..=48)
+        .map(|i| {
+            let a = i as f32 / 48.0 * std::f32::consts::TAU;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    ring.dedup();
+    painter.extend(Shape::dashed_line(&ring, Stroke::new(1.2, HOSTILE.gamma_multiply(fade)), 4.0, 3.0));
+}
+
+/// The scale at the bottom right: a round length 40 to 120 points long.
+fn scale_bar(painter: &egui::Painter, rect: Rect, ppm: f32) {
+    let Some(metres) = [5.0f32, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0]
+        .into_iter()
+        .find(|m| m * ppm >= 40.0)
+        .filter(|m| m * ppm <= 140.0)
+    else {
+        return;
+    };
+    let len = metres * ppm;
+    let right = rect.right() - 12.0;
+    let y = rect.bottom() - 10.0;
+    painter.line_segment([pos2(right - len, y), pos2(right, y)], Stroke::new(2.0, CHALK));
+    for x in [right - len, right] {
+        painter.line_segment([pos2(x, y - 3.0), pos2(x, y + 3.0)], Stroke::new(2.0, CHALK));
+    }
+    let text = tr!("tactical-map-meters", value = format!("{metres:.0}"));
+    crate::ui::minimap::text_shadow(painter, pos2(right - len * 0.5, y - 4.0), Align2::CENTER_BOTTOM, &text, 10.0, CHALK);
+}
+
+/// A label on a dark plate, its top left at `at`.
+fn chip(painter: &egui::Painter, at: Pos2, text: &str, color: Color32, font: &FontId) -> Rect {
+    let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let rect = Rect::from_min_size(at, galley.size() + vec2(10.0, 4.0));
+    painter.rect_filled(rect, 0.0, PLATE);
+    painter.galley(at + vec2(5.0, 2.0), galley, color);
+    rect
+}
+
+/// A height difference as the map writes it: "+312 m", "-40 m".
+pub(crate) fn height_text(dz: f32) -> String {
+    let sign = if dz >= 0.0 { "+" } else { "-" };
+    tr!("tactical-map-meters", value = format!("{sign}{:.0}", dz.abs()))
+}
+
+/// An avatar on the tactical map: a square in `color` (an ally's colour,
+/// or `HOSTILE`), a dark edge, a tag beside it. Past the level band it is
+/// hollow and its tag ends with its height difference; within the band, a
+/// small arrow says when it stands well above or below you.
+pub(crate) fn contact(painter: &egui::Painter, at: Pos2, r: f32, color: Color32, dz: Option<f32>, band: f32, tag: &str) {
+    let s = r.clamp(3.5, 9.0);
+    let square = Rect::from_center_size(at, vec2(s * 2.0, s * 2.0));
+    let off_level = dz.is_some_and(|dz| dz.abs() > band);
+    if off_level {
+        painter.rect_stroke(square, 0.0, Stroke::new(2.0, color), egui::StrokeKind::Inside);
+    } else {
+        painter.rect_filled(square.expand(1.0), 0.0, OUTLINE);
+        painter.rect_filled(square, 0.0, color);
+        if let Some(dz) = dz.filter(|dz| dz.abs() > 3.0) {
+            let (tip, base) = if dz > 0.0 { (-1.0, 1.0) } else { (1.0, -1.0) };
+            let x = square.right() + 4.0;
+            let tri = vec![
+                pos2(x, at.y + tip * 4.0),
+                pos2(x + 3.5, at.y + base * 2.0),
+                pos2(x - 3.5, at.y + base * 2.0),
+            ];
+            painter.add(Shape::convex_polygon(tri, color, Stroke::NONE));
+        }
+    }
+    let mut label = tag.to_owned();
+    if let Some(dz) = dz.filter(|_| off_level) {
+        if !label.is_empty() {
+            label.push(' ');
+        }
+        label.push_str(&height_text(dz));
+    }
+    if !label.is_empty() {
+        crate::ui::minimap::text_shadow(painter, pos2(square.right() + 9.0, at.y), Align2::LEFT_CENTER, &label, 10.0, color);
+    }
+}
+
+/// The tag of a contact: an ally's name, anyone else's distance from you.
+pub(crate) fn tag(ally: bool, name: impl FnOnce() -> String, pos: Vec3, me: Vec3) -> String {
+    if ally {
+        name()
+    } else {
+        tr!("tactical-map-meters", value = format!("{:.0}", (pos - me).length()))
+    }
+}
+
+/// You: a copper arrow along your heading (`yaw`, from the east, counter-
+/// clockwise), wherever the map is turned.
+pub(crate) fn me(painter: &egui::Painter, view: &View, at: (f64, f64), yaw: f32, r: f32) {
+    let c = view.to_screen(at.0, at.1);
+    let ahead = view.to_screen(at.0 + yaw.cos() as f64, at.1 + yaw.sin() as f64) - c;
+    let f = if ahead.length() > 1e-4 {
+        ahead.normalized()
+    } else {
+        vec2(0.0, -1.0)
+    };
+    let n = vec2(-f.y, f.x);
+    let s = r.clamp(5.0, 10.0) * 1.3;
+    let tip = c + f * s * 1.4;
+    let left = c - f * s + n * s;
+    let right = c - f * s - n * s;
+    let notch = c - f * s * 0.4;
+    painter.add(Shape::convex_polygon(vec![tip, left, notch], COPPER, Stroke::NONE));
+    painter.add(Shape::convex_polygon(vec![tip, notch, right], COPPER, Stroke::NONE));
+    painter.add(Shape::closed_line(vec![tip, left, notch, right], Stroke::new(1.5, CHALK)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_follows_the_avatar_and_the_band() {
+        let z = 100.0;
+        // a wall rising from your floor
+        assert_eq!(level(99.0, 103.0, z, 100.0), Level::Here);
+        // the floor you stand on
+        assert_eq!(level(98.5, 99.1, z, 100.0), Level::Below);
+        // the ceiling of the room
+        assert_eq!(level(102.0, 102.5, z, 100.0), Level::Above);
+        // a skybox 300 m up and the ground 150 m down: another level
+        assert_eq!(level(400.0, 410.0, z, 100.0), Level::Hidden);
+        assert_eq!(level(-60.0, -50.0, z, 100.0), Level::Hidden);
+        // a tower that reaches your level from far below is at your level
+        assert_eq!(level(-50.0, 120.0, z, 100.0), Level::Here);
+        // just inside the band
+        assert_eq!(level(199.0, 205.0, z, 100.0), Level::Above);
+    }
+
+    #[test]
+    fn band_is_bounded() {
+        let mut cfg = Settings::default();
+        assert_eq!(band(&cfg), LEVEL_BAND);
+        cfg.level_band = f32::NAN;
+        assert_eq!(band(&cfg), LEVEL_BAND);
+        cfg.level_band = 0.0;
+        assert_eq!(band(&cfg), LEVEL_BAND_MIN);
+        cfg.level_band = 1e9;
+        assert_eq!(band(&cfg), LEVEL_BAND_MAX);
+    }
+
+    #[test]
+    fn footprint_of_a_box_turned_on_its_vertical_axis() {
+        let rot = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+        let (outline, bottom, top) = footprint(Vec3::new(10.0, 20.0, 30.0), rot, Vec3::new(2.0, 2.0, 4.0));
+        assert_eq!(outline.len(), 4);
+        assert!((bottom - 28.0).abs() < 1e-4 && (top - 32.0).abs() < 1e-4);
+        // a diamond: its corners on the axes, sqrt(2) from the centre
+        let reach = outline.iter().map(|p| (p[0] - 10.0).hypot(p[1] - 20.0)).fold(0.0, f64::max);
+        assert!((reach - 2f64.sqrt()).abs() < 1e-4);
+        assert!((area(&outline) - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn footprint_of_a_tilted_box_is_its_shadow() {
+        // a 4 m plank tilted 90° around x stands up: 4 m tall, 0.5 m deep
+        let rot = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let (outline, bottom, top) = footprint(Vec3::ZERO, rot, Vec3::new(2.0, 4.0, 0.5));
+        assert!((top - bottom - 4.0).abs() < 1e-4);
+        assert!((area(&outline) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn convex_hull_drops_inner_and_repeated_points() {
+        let hull = convex_hull(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.5, 0.5], [1.0, 1.0]]);
+        assert_eq!(hull.len(), 4);
+        assert!(!hull.contains(&[0.5, 0.5]));
+        assert_eq!(convex_hull(vec![[1.0, 1.0], [1.0, 1.0]]).len(), 1);
+    }
+
+    #[test]
+    fn cells_read_like_a_printed_map() {
+        assert_eq!(column_letters(0), "A");
+        assert_eq!(column_letters(25), "Z");
+        assert_eq!(column_letters(26), "AA");
+        assert_eq!(column_letters(27), "AB");
+        // north-west corner of a 256 m region, then its south-east corner
+        assert_eq!(cell_name(1.0, 255.0, 256), "A1");
+        assert_eq!(cell_name(255.0, 1.0, 256), "H8");
+        assert_eq!(cell_name(70.0, 180.0, 256), "C3");
+        // out of the region's edges, the nearest cell
+        assert_eq!(cell_name(-3.0, 300.0, 256), "A1");
+        // a 512 m region has 16 rows
+        assert_eq!(cell_name(0.0, 0.0, 512), "A16");
+    }
+
+    #[test]
+    fn danger_zones_fade_out_and_stay_few() {
+        let now = Instant::now();
+        let mut danger: Vec<Danger> = (0..100)
+            .map(|i| Danger {
+                position: [i as f64, 0.0, 0.0],
+                at: now,
+            })
+            .collect();
+        prune_danger(&mut danger, now);
+        assert_eq!(danger.len(), 64);
+        assert_eq!(danger[0].position[0], 36.0);
+        prune_danger(&mut danger, now + Duration::from_secs_f32(DANGER_SECONDS + 1.0));
+        assert!(danger.is_empty());
+    }
+
+    #[test]
+    fn tags_name_allies_and_measure_the_others() {
+        let me = Vec3::ZERO;
+        assert_eq!(tag(true, || "Rook".into(), Vec3::new(3.0, 4.0, 0.0), me), "Rook");
+        let other = tag(false, || unreachable!(), Vec3::new(3.0, 4.0, 0.0), me);
+        assert!(other.contains('5'), "{other}");
+        assert!(height_text(312.4).contains("+312"));
+        assert!(height_text(-40.0).contains("-40"));
+    }
+}

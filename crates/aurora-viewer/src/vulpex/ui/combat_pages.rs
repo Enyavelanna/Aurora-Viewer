@@ -105,6 +105,28 @@ fn before_tactical(t: &mut Tactical, card: &str) {
     undo::record(t, step);
 }
 
+/// The tactical look of the mini-map (`combat::tactical_map`) and the
+/// height of your level on it.
+fn tactical_look(ui: &mut egui::Ui, p: &Palette, t: &mut Tactical) -> bool {
+    use crate::combat::tactical_map::{LEVEL_BAND_MAX, LEVEL_BAND_MIN, Style};
+    let mut on = t.map_style == Style::Tactical;
+    let mut changed = switch_row(ui, p, &mut on, tr!("tactical-map-look"), tr!("tactical-map-look-help"));
+    if changed {
+        t.map_style = if on { Style::Tactical } else { Style::Classic };
+    }
+    changed |= under(ui, on, |ui| {
+        slider_row(
+            ui,
+            tr!("tactical-map-level"),
+            tr!("tactical-map-level-help"),
+            &mut t.level_band,
+            LEVEL_BAND_MIN..=LEVEL_BAND_MAX,
+            " m",
+        )
+    });
+    changed
+}
+
 /// The mini-map tools can work: Combat mode and their own switch.
 fn tools_off(s: &Settings) -> bool {
     !s.combat.enabled || !s.maps.tactical.tools_enabled
@@ -370,19 +392,25 @@ fn minimap(ui: &mut egui::Ui, p: &Palette, s: &mut Settings, st: &mut OptionsUi,
             ui.add_enabled_ui(!off, |ui| {
                 if Card::new("map", tr!("tactical-title"))
                     .modified(
-                        t.tools_enabled != dt.tools_enabled || t.fixed_center != dt.fixed_center || t.rotate_avatar != dt.rotate_avatar,
+                        t.tools_enabled != dt.tools_enabled
+                            || t.fixed_center != dt.fixed_center
+                            || t.rotate_avatar != dt.rotate_avatar
+                            || t.map_style != dt.map_style
+                            || t.level_band != dt.level_band,
                     )
                     .show(ui, p, |ui| {
                         **changed |= switch_row(ui, p, &mut t.tools_enabled, tr!("tactical-tools"), tr!("tactical-tools-help"));
                         let on = t.tools_enabled;
                         **changed |= under(ui, on, |ui| {
                             let a = switch_row(ui, p, &mut t.fixed_center, tr!("tactical-fixed-center"), "");
-                            a | switch_row(ui, p, &mut t.rotate_avatar, tr!("tactical-rotate-avatar"), "")
+                            let a = a | switch_row(ui, p, &mut t.rotate_avatar, tr!("tactical-rotate-avatar"), "");
+                            a | tactical_look(ui, p, t)
                         });
                     })
                 {
                     before_tactical(t, tr!("tactical-title"));
                     (t.tools_enabled, t.fixed_center, t.rotate_avatar) = (dt.tools_enabled, dt.fixed_center, dt.rotate_avatar);
+                    (t.map_style, t.level_band) = (dt.map_style, dt.level_band);
                     **changed = true;
                 }
             });

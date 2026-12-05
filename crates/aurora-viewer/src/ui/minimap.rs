@@ -193,6 +193,8 @@ pub struct MiniMap {
     /// Avatars ringed as selected: the People window's map only
     /// (LLNetMap::setSelected), the floater never sets them.
     selected: Vec<Uuid>,
+    /// Vulpex: the blocks of the tactical look (Combat mode).
+    tactical: crate::combat::tactical_map::Cache,
 }
 
 /// Map frame: global meters <-> screen points around the camera.
@@ -1048,11 +1050,17 @@ impl MiniMap {
             self.fixed_origin = None;
         }
         let view = View::new(rect.center() + self.pan, self.fixed_origin.unwrap_or(camera), ppm, rot);
+        // Vulpex: Combat mode's tactical look draws its own ground, blocks and contacts
+        let tac = crate::combat::tactical_map::active(&opts.tactical);
 
         // --- region tiles (the floater's background shows elsewhere) ---
         let main = world.main_region;
         let mut regions: Vec<_> = world.regions.values().collect();
         regions.sort_by_key(|r| Some(r.handle) == main);
+        if tac {
+            regions.clear();
+            self.tactical.under(&painter, &view, rect, world, &mut opts.tactical, now);
+        }
         for r in regions {
             let (ox, oy) = aurora_net::handle_to_origin(r.handle);
             let (w, h) = (r.heightmap.size_x.max(256), r.heightmap.size_y.max(256));
@@ -1096,7 +1104,7 @@ impl MiniMap {
         let diag = rect.width().hypot(rect.height());
         let img = ((diag * 0.5).max(1.0).log2().ceil().exp2() as usize).clamp(64, 512);
         let cam_g = view.to_global(rect.center());
-        if opts.mini_objects {
+        if opts.mini_objects && !tac {
             let stale = self
                 .objects
                 .as_ref()
@@ -1122,7 +1130,7 @@ impl MiniMap {
         } else {
             self.objects = None;
         }
-        if opts.mini_property_lines {
+        if opts.mini_property_lines && !tac {
             let overlay_gen = world.map.overlay_generation;
             let stale = self.parcels.as_ref().is_none_or(|r| {
                 r.scale != scale
@@ -1181,6 +1189,7 @@ impl MiniMap {
             } else {
                 Default::default()
             };
+        let me_pos = world.agent.position;
         for (id, pos, known) in avatars(world) {
             let g = to_global(world, pos);
             let sp = view.to_screen(g.0, g.1);
@@ -1197,6 +1206,7 @@ impl MiniMap {
                 continue;
             };
             let col = avatar_color(world, &id);
+            let classic = col;
             // unknown height: shown above while the camera is under 1020 m
             let dz = if known {
                 Some(pos.z - cam.pos.z)
@@ -1241,6 +1251,25 @@ impl MiniMap {
                     draw_tracking(&painter, rect, sp, col, 0.0, None);
                     continue;
                 }
+                Mark::Dot { .. } if tac => {
+                    let tag =
+                        crate::combat::tactical_map::tag(is_ally, || avatar_name(world, &id, MiniAvatarNameFormat::Display), pos, me_pos);
+                    let color = if is_ally || col != classic {
+                        col
+                    } else {
+                        crate::combat::tactical_map::HOSTILE
+                    };
+                    let dz = known.then_some(pos.z - me_pos.z);
+                    crate::combat::tactical_map::contact(
+                        &painter,
+                        sp,
+                        dot_r,
+                        color,
+                        dz,
+                        crate::combat::tactical_map::band(&opts.tactical),
+                        &tag,
+                    );
+                }
                 Mark::Dot { ring } => {
                     if opts.tactical.available() && opts.tactical.dots_enabled && opts.tactical.outline_width > 0.0 {
                         painter.circle_filled(
@@ -1280,7 +1309,11 @@ impl MiniMap {
         // --- self ---
         let me = world.agent.position;
         let gme = to_global(world, me);
-        draw_self(&painter, view.to_screen(gme.0, gme.1), dot_r, super::colors::c(k.map_me));
+        if tac {
+            crate::combat::tactical_map::me(&painter, &view, gme, world.agent.yaw, dot_r);
+        } else {
+            draw_self(&painter, view.to_screen(gme.0, gme.1), dot_r, super::colors::c(k.map_me));
+        }
 
         // --- chat rings: the region's whisper, say and shout ranges (10,
         // 20 and 100 m unless an OpenSim region says otherwise) ---
@@ -1320,6 +1353,9 @@ impl MiniMap {
         }
 
         draw_directions(&painter, rect, rot);
+        if tac {
+            self.tactical.over(&painter, &view, rect, world, &opts.tactical);
+        }
 
         if !interactive {
             return actions;

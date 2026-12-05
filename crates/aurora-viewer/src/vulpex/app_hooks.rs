@@ -299,6 +299,7 @@ impl App {
             let kind = "DEATH";
             let report = serde_json::json!({"event":kind,"owner":self.world.agent_id,"target":crate::demo::DEMO_FRIEND,"damage":25.0,"type":5,"weapon":"Demo weapon"});
             if let Some(event) = crate::combat::wire::official(&report, Some(true), Some("Demo weapon".into())) {
+                crate::combat::tactical_map::mark_danger(&mut self.settings.maps.tactical, &self.world, event.target, Instant::now());
                 self.chat_ui
                     .combat
                     .record(event, self.world.agent_id, &self.settings.combat, Instant::now());
@@ -343,7 +344,9 @@ impl App {
             self.chat_ui
                 .wanted_names
                 .extend([event.actor, event.target].into_iter().filter(|id| !id.is_nil()));
+            let target = event.target;
             self.chat_ui.combat.record(event, self.world.agent_id, cfg, now);
+            crate::combat::tactical_map::mark_danger(&mut self.settings.maps.tactical, &self.world, target, now);
         }
         if self.settings.combat.journal
             && let Some(folder) = self.world.chat_log.dir()
