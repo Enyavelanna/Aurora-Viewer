@@ -66,6 +66,8 @@ pub struct LoginForm {
     pub transition: Option<derez::Transition>,
     pub portraits: std::collections::HashMap<uuid::Uuid, egui::TextureHandle>,
     pub portrait_rx: Option<crossbeam_channel::Receiver<(uuid::Uuid, egui::ColorImage)>>,
+    /// Vulpex: the accounts' own background pictures on the wide login stage.
+    pub vulpex_backdrop: crate::vulpex::login_backdrop::State,
     pub password: String,
     /// "Create an account" was pressed: the page the app opens
     /// (`ui/signup.rs`).
