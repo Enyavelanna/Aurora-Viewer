@@ -972,7 +972,8 @@ const PING_NAME: f32 = 10.0;
 /// Where a ping name of `size` goes: beside the ping, `gap` pixels from its
 /// centre, pushed away from the middle of the disc (where you are), or
 /// turned around the ping until it sits inside the disc and off every
-/// `taken` place. With no free place it keeps the outward one.
+/// `taken` place. With no free place it takes the first one inside the disc
+/// (past the disc the name would be cut away), then the outward one.
 pub(crate) fn ping_name_spot(at: Pos2, gap: f32, size: Vec2, disc: (Pos2, f32), taken: &[Rect]) -> Rect {
     let (c, r) = disc;
     let out = at - c;
@@ -981,17 +982,21 @@ pub(crate) fn ping_name_spot(at: Pos2, gap: f32, size: Vec2, disc: (Pos2, f32), 
         let reach = gap + dir.x.abs() * size.x * 0.5 + dir.y.abs() * size.y * 0.5;
         Rect::from_center_size(at + dir * reach, size)
     };
-    let free = |spot: &Rect| {
+    let inside = |spot: &Rect| {
         [spot.left_top(), spot.right_top(), spot.left_bottom(), spot.right_bottom()]
             .iter()
             .all(|q| q.distance(c) <= r)
-            && !taken.iter().any(|t| t.intersects(*spot))
     };
-    [0.0_f32, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+    let spots: Vec<Rect> = [0.0_f32, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
         .into_iter()
         .map(|deg| place(egui::emath::Rot2::from_angle(deg.to_radians()) * base))
-        .find(free)
-        .unwrap_or_else(|| place(base))
+        .collect();
+    spots
+        .iter()
+        .find(|spot| inside(spot) && !taken.iter().any(|t| t.intersects(**spot)))
+        .or_else(|| spots.iter().find(|spot| inside(spot)))
+        .copied()
+        .unwrap_or(spots[0])
 }
 
 /// The place of your arrow (`me`), kept clear by the ping names.
@@ -1259,7 +1264,7 @@ mod tests {
 
     #[test]
     fn ping_names_keep_off_you_and_the_contacts() {
-        let disc = (pos2(100.0, 100.0), 90.0);
+        let disc = (pos2(100.0, 100.0), 150.0);
         let size = vec2(60.0, 12.0);
         let me = Rect::from_center_size(disc.0, vec2(30.0, 30.0));
         // a ping right at your feet: its name leaves your arrow alone
@@ -1272,7 +1277,8 @@ mod tests {
         let tag = Rect::from_min_size(pos2(138.0, 90.0), vec2(40.0, 20.0));
         let aside = ping_name_spot(pos2(130.0, 100.0), 10.0, size, disc, &[me, tag]);
         assert!(!aside.intersects(tag) && !aside.intersects(me), "{aside:?}");
-        // near the bezel it stays inside the disc
+        // near the bezel it stays inside the disc, even with nowhere free
+        let disc = (pos2(100.0, 100.0), 90.0);
         let edge = ping_name_spot(pos2(180.0, 100.0), 10.0, size, disc, &[me]);
         for q in [edge.left_top(), edge.right_top(), edge.left_bottom(), edge.right_bottom()] {
             assert!(q.distance(disc.0) <= disc.1, "{edge:?}");
