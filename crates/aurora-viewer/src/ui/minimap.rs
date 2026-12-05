@@ -1319,7 +1319,7 @@ impl MiniMap {
                         crate::combat::tactical_map::HOSTILE
                     };
                     let dz = known.then_some(pos.z - me_pos.z);
-                    crate::combat::tactical_map::contact(
+                    let area = crate::combat::tactical_map::contact(
                         &painter,
                         sp,
                         dot_r,
@@ -1328,6 +1328,7 @@ impl MiniMap {
                         crate::combat::tactical_map::band(&opts.tactical),
                         &tag,
                     );
+                    self.tactical.take(area);
                 }
                 Mark::Dot { ring } => {
                     if opts.tactical.available() && opts.tactical.dots_enabled && opts.tactical.outline_width > 0.0 {
@@ -1359,7 +1360,13 @@ impl MiniMap {
 
         // --- tracking ---
         opts.tactical.prune();
-        opts.tactical.map(&painter, &view, world);
+        // the radar keeps the ping names off you and the contacts' tags
+        let names = clip_from.map(|_| {
+            let me = to_global(world, world.agent.position);
+            self.tactical.take(crate::combat::tactical_map::me_area(&view, me, dot_r));
+            self.tactical.ping_names((view.center, radar_r))
+        });
+        opts.tactical.map(&painter, &view, world, names);
         if let Some(t) = &world.map.track {
             let sp = view.to_screen(t.x, t.y);
             draw_tracking(&painter, rect, sp, TRACK_COLOR, t.z - cam.pos.z, None);
