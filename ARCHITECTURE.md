@@ -2561,6 +2561,10 @@ in Aurora's files: `vulpex.rs` lists the modules; `vulpex/app_hooks.rs` (the `Ap
 windows, keys, the bridge's Combat traffic), `vulpex/bridge_hooks.rs` (the worn bridge's Combat and tactical tags)
 and `vulpex/map_export.rs` are attached to Aurora's modules with `#[path]`; `vulpex/settings.rs` upgrades older
 Combat settings. Its interface texts are in `aurora-i18n/locales/vulpex/<language>.ftl`, appended to Aurora's catalogues.
+The brand surfaces (splash, login and loading sky, login card lights, rez effect) take Vulpex colours from
+`vulpex/brand.rs`; the wide login stage (`vulpex/login_stage.rs`) draws each account's own background picture
+(`vulpex/login_backdrop.rs`, kept under `config_dir()/login-backgrounds`) and animates (picture drift, rising
+embers, entrance of a newly shown account; still under Reduce motion).
 Combat 2.0 lives in `vulpex/combat.rs` and `vulpex/combat/{ui,wire,awards,allies,journal,pings,ping_ui,navigation,sets,tactical,transfer,undo}.rs`,
 with `vulpex/ui/combat_window.rs`, `combat_rewards.rs`, `combat_allies.rs`, `combat_editor.rs`, and its tabs of cards in `combat_pages.rs`, `combat_cards.rs` and `combat_sharing.rs`
 (re-exported as `crate::combat` and `crate::ui::combat_*`).

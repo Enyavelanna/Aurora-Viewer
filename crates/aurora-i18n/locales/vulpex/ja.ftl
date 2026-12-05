@@ -499,6 +499,9 @@ vulpex-login-version = Vulpexビューア　v{ $value0 }
 vulpex-login-enter-key = Enter
 vulpex-login-keys-hint = でログイン　·　← →　で別のアカウント
 vulpex-login-keys-hint-add = でアカウントを追加
+vulpex-login-background = 背景画像
+vulpex-login-background-choose = 画像を選択…
+vulpex-login-background-reset = プロフィール画像を使用
 
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpexビューア" }{ $version }

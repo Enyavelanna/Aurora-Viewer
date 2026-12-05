@@ -532,6 +532,9 @@ vulpex-login-version = Vulpex Viewer v{ $value0 }
 vulpex-login-enter-key = Entrée
 vulpex-login-keys-hint = pour se connecter   ·   ← →  un autre compte
 vulpex-login-keys-hint-add = pour ajouter un compte
+vulpex-login-background = Image de fond
+vulpex-login-background-choose = Choisir une image…
+vulpex-login-background-reset = Utiliser la photo du profil
 
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpex Viewer " }{ $version }
