@@ -13744,7 +13744,7 @@ What the inventory must show with these scenarios:
 | `AURORA_DEMO_TAGS=voice`, `status`, `cycle`, `wall`, `height` or `render` | Name plates in all their states, at the three distances; occlusion, stable height and manual rendering limits |
 | `AURORA_DEMO_CONTACT_MARKERS=region`, `parcel`, `fade` or `body` | Contact-set markers in the world, on loaded and coarse residents |
 | `AURORA_DEMO_CHAT_BUBBLES=1`, `typing` or `talk` | With `AURORA_DEMO_TAGS`: the residents talk, chat bubbles above the heads for this run; `typing`: the typing dots too; `talk`: as Preferences say |
-| `AURORA_DEMO_STAFF=1` | A few demo residents count as Aurora team members or Linden Lab employees: their plate's light and their tag |
+| `AURORA_DEMO_STAFF=1` | A few demo residents count as Aurora team members or Linden Lab employees: their plate's light and their tag; `=vulpex` makes the Aurora ones Vulpex team members |
 | `AURORA_DEMO_VOICE_MENU=1`, `louder` or `muted` | The world menu of a resident in our voice channel, with their voice volume row first |
 | `AURORA_DEMO_VOICE_MODERATION=1` or `self` | Nearby voice moderation: the estate manager's entries, or a moderator muting us |
 | `AURORA_VOICE_LEVEL_LOG=1` | Our own plate's voice level in the log, once a second (demo or grid) |
@@ -13844,7 +13844,10 @@ What the inventory must show with these scenarios:
   rosette, and stars twinkling over the profile's banner. The demo's
   Lindens: the wolf (nearby chat, `AURORA_DEMO_PROFILE=wolf`), Lune of
   People › Near you, and with `AURORA_DEMO_TAGS=voice` Lune (full plate,
-  typing) and Iris (compact pill).
+  typing) and Iris (compact pill). With `AURORA_DEMO_STAFF=vulpex` the
+  demo's Aurora team members carry the Vulpex team's mark instead
+  (`vulpex/staff.rs`): the same light in Copper, Peach and Apricot, and the
+  "Vulpex Team" tag with the fox.
 - **`AURORA_DEMO_CONTACT_MARKERS`** (`demo_contact_markers.rs`): three
   contact sets with a marker, for this run only: Family (heart, circles),
   Shop (star, diamonds) and Clubbing (no symbol, diamonds), Family with a
