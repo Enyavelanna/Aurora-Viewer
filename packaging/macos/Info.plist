@@ -8,9 +8,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Aurora Viewer</string>
+	<string>Vulpex Viewer</string>
 	<key>CFBundleName</key>
-	<string>Aurora Viewer</string>
+	<string>Vulpex Viewer</string>
 	<key>CFBundleExecutable</key>
 	<string>aurora-viewer</string>
 	<key>CFBundleIconFile</key>
@@ -44,6 +44,6 @@
 	<string>NSApplication</string>
 	<!-- voice chat: without it macOS ends the app when the microphone opens -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Aurora Viewer uses the microphone for voice chat in Second Life.</string>
+	<string>Vulpex Viewer uses the microphone for voice chat in Second Life.</string>
 </dict>
 </plist>
