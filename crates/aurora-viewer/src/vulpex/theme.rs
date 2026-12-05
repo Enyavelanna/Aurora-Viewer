@@ -8,8 +8,8 @@
 //!   (field < bar < panel < raised);
 //! - Chalk for the text, and greys of Chalk for the secondary text, about
 //!   as readable on the panels as Aurora's (6:1 and 3.5:1);
-//! - Copper for the active control (the accent), Apricot for its light
-//!   shades;
+//! - Copper for the active control (the accent), Apricot (and a paler
+//!   Apricot) for its light shades;
 //! - Graphite text on a filled Copper face: Chalk or white on Copper reads
 //!   about 2.5:1, Graphite about 7:1 (WCAG AA asks 4.5:1).
 //!
@@ -29,7 +29,9 @@ pub(crate) fn brand(aurora: Theme) -> Theme {
     Theme {
         violet: COPPER.into(),
         violet_light: APRICOT.into(),
-        violet_pale: APRICOT.into(),
+        // lighter than Apricot: the pale shade stays above the light one,
+        // which a chosen accent colour (`interface_colors`) relies on
+        violet_pale: "#FFE3C9".into(),
         indigo: GRAPHITE.into(),
         indigo_light: APRICOT.into(),
         teal: COPPER.into(),
@@ -45,8 +47,9 @@ pub(crate) fn brand(aurora: Theme) -> Theme {
         // Chalk dimmed, for the secondary text (Aurora: #9AA6C6, #6F7BA0)
         muted: "#A8A39C".into(),
         muted_dim: "#7E7973".into(),
-        // ember red (Aurora: #F87171, #A85252)
-        danger: "#EF5B45".into(),
+        // ember red (Aurora: #F87171, #A85252), light enough to read 4.5:1
+        // on a tinted background without being moved
+        danger: "#F56E58".into(),
         danger_dim: "#A8473A".into(),
         ..aurora
     }
