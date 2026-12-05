@@ -218,15 +218,18 @@ pub fn derive(skin: Palette, colors: &InterfaceColors) -> (Palette, Adjusted) {
 
 /// Text on the accent: the skin's while it reads at least as well as on
 /// the skin's own accent (up to 4.5:1), else the better of it and its
-/// opposite: navy behind a light `on_accent`, the text (`ink`) behind a
-/// dark one (Vulpex writes Graphite on its Copper accent).
+/// opposite: navy behind a light `on_accent`; behind a dark one (Vulpex
+/// writes Graphite on its Copper accent) the text (`ink`), or white where
+/// a tinted text falls short (Chalk on a saturated blue).
 fn on_accent(skin: &Palette, accent: Color32) -> Color32 {
     let need = TEXT.min(contrast(skin.on_accent, skin.violet));
     let own = contrast(skin.on_accent, accent);
     let other = if luminance(skin.on_accent) > luminance(skin.navy) {
         skin.navy
-    } else {
+    } else if contrast(skin.ink, accent) >= need {
         skin.ink
+    } else {
+        Color32::WHITE
     };
     if own >= need || own >= contrast(other, accent) {
         skin.on_accent
