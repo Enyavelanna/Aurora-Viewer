@@ -1102,7 +1102,8 @@ fn aurora_top(p: &Palette, colours: AuroraColours) -> egui::Color32 {
         AuroraColours::Green => egui::Color32::from_rgb(0x9C, 0xF5, 0xC2), // theme-guard: content — the aurora's pale green top
         AuroraColours::Violet => egui::Color32::from_rgb(0xA7, 0x8B, 0xFA), // theme-guard: content — the aurora's violet top
         AuroraColours::Red => egui::Color32::from_rgb(0xF8, 0x71, 0x71),   // theme-guard: content — the aurora's red top
-        AuroraColours::Aurora => p.violet,
+        // Vulpex: Apricot toward the top, as in aurora_map.wgsl
+        AuroraColours::Aurora => p.violet_light,
     }
 }
 
@@ -1175,7 +1176,8 @@ fn northern_lights_card(ui: &mut egui::Ui, p: &Palette, w: &mut WeatherSettings)
                         ui,
                         p,
                         aurora_i18n::tr!("ui-weather-northern-lights-colours"),
-                        aurora_i18n::tr!("ui-weather-northern-lights-colours-choice-tip"),
+                        // Vulpex: the brand preset is Copper under Apricot (vulpex/theme.rs)
+                        aurora_i18n::tr!("vulpex-weather-northern-lights-colours-choice-tip"),
                         width,
                     );
                     let mut i = usize::from(w.aurora_colours.index());

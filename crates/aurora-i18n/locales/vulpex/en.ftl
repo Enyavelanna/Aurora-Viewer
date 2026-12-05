@@ -543,3 +543,6 @@ vulpex-login-background-reset = Use the profile picture
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpex Viewer " }{ $version }
 vulpex-window-title-named = { "Vulpex Viewer " }{ $version }{ " - " }{ $t }
+
+# The northern lights' brand preset (crates/aurora-viewer/src/ui/weather_window.rs)
+vulpex-weather-northern-lights-colours-choice-tip = Green throughout, green under violet, under red as in a strong storm, or Vulpex's copper under apricot

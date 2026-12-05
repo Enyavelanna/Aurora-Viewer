@@ -267,10 +267,11 @@ fn emission(h: f32, light: vec4<f32>) -> vec3<f32> {
         // oxygen red 630 nm
         top_c = vec3<f32>(1.0, 0.05, 0.12);
     } else if (colours == 3) {
-        // the brand's: teal, violet, indigo (theme.rs Palette, linear)
-        low_c = vec3<f32>(0.11, 0.83, 0.66);
-        top_c = vec3<f32>(0.30, 0.10, 0.95);
-        fringe_c = vec3<f32>(0.08, 0.06, 0.78);
+        // Vulpex: the brand's Copper, Apricot and an ember red
+        // (vulpex_brand::colors, vulpex/theme.rs danger_dim, linear)
+        low_c = vec3<f32>(0.88, 0.26, 0.087);
+        top_c = vec3<f32>(1.0, 0.64, 0.39);
+        fringe_c = vec3<f32>(0.39, 0.064, 0.042);
     }
     let fx = x / 0.06;
     let fringe = exp(-fx * fx) * u.geom.w * 0.16 * light.r;

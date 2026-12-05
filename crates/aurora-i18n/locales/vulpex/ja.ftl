@@ -513,3 +513,6 @@ vulpex-login-background-reset = プロフィール画像を使用
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpexビューア" }{ $version }
 vulpex-window-title-named = { "Vulpexビューア" }{ $version }{ "‐" }{ $t }
+
+# The northern lights' brand preset (crates/aurora-viewer/src/ui/weather_window.rs)
+vulpex-weather-northern-lights-colours-choice-tip = 全体が緑、上が紫、強い嵐のときのように上が赤、または Vulpex の銅色とアプリコット
