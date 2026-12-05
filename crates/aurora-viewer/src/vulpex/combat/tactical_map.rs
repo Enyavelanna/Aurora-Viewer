@@ -735,13 +735,134 @@ fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32, disc: (Pos2,
     }
 }
 
+/// Whether the pointer at `at` is over the radar (its disc or its bezel)
+/// in `rect`: past it, the transparent corners take no click, wheel or
+/// tooltip.
+pub(crate) fn on_disc(rect: Rect, at: Pos2) -> bool {
+    at.distance(rect.center()) <= radar_radius(rect) + BEZEL_W
+}
+
+/// Cut to the disc of `c` and `r` every shape painted on `painter`'s layer
+/// since `from` (`painter_len`): the contacts, the Combat markers and pings,
+/// their labels and the tracking beacon, so that nothing shows past the
+/// radar. A shape wholly inside is kept as it is, one wholly outside goes;
+/// the others are tessellated and their triangles cut, except text, which
+/// goes rather than being sliced.
+pub(crate) fn clip_painted(painter: &egui::Painter, from: usize, c: Pos2, r: f32) {
+    let ctx = painter.ctx();
+    let font_size = ctx.fonts(|f| f.font_image_size());
+    let options = ctx.tessellation_options(|o| *o);
+    let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), options, font_size, Vec::new());
+    let layer = painter.layer_id();
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        for idx in from..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(idx), |clipped| {
+                let shape = std::mem::replace(&mut clipped.shape, Shape::Noop);
+                clipped.shape = clip_shape(&mut tess, shape, c, r);
+            });
+        }
+    });
+}
+
+/// The length of `painter`'s layer: what `clip_painted` starts from.
+pub(crate) fn painter_len(painter: &egui::Painter) -> usize {
+    painter.ctx().graphics_mut(|g| g.entry(painter.layer_id()).next_idx().0)
+}
+
+fn clip_shape(tess: &mut egui::epaint::Tessellator, shape: Shape, c: Pos2, r: f32) -> Shape {
+    match shape {
+        Shape::Noop | Shape::Callback(_) => shape,
+        Shape::Vec(shapes) => Shape::Vec(shapes.into_iter().map(|s| clip_shape(tess, s, c, r)).collect()),
+        shape => {
+            let bounds = shape.visual_bounding_rect();
+            if !bounds.is_finite() || bounds.is_negative() {
+                return shape;
+            }
+            let corners = [bounds.left_top(), bounds.right_top(), bounds.right_bottom(), bounds.left_bottom()];
+            if corners.iter().all(|p| p.distance(c) <= r) {
+                return shape;
+            }
+            if bounds.distance_to_pos(c) > r || matches!(shape, Shape::Text(_)) {
+                return Shape::Noop;
+            }
+            let mut mesh = egui::epaint::Mesh::default();
+            tess.tessellate_shape(shape, &mut mesh);
+            Shape::mesh(clip_mesh(&mesh, c, r))
+        }
+    }
+}
+
+/// The triangles of `mesh` cut to the disc of `c` and `r`, their texture
+/// coordinates and colours carried along the cuts.
+pub(crate) fn clip_mesh(mesh: &egui::epaint::Mesh, c: Pos2, r: f32) -> egui::epaint::Mesh {
+    use egui::epaint::Vertex;
+    let mut out = egui::epaint::Mesh::with_texture(mesh.texture_id);
+    let edges = disc_polygon(c, r);
+    let side = |a: Pos2, b: Pos2, p: Pos2| (b - a).x * (p - a).y - (b - a).y * (p - a).x;
+    let lerp = |p: &Vertex, q: &Vertex, t: f32| {
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        Vertex {
+            pos: p.pos + (q.pos - p.pos) * t,
+            uv: p.uv + (q.uv - p.uv) * t,
+            color: Color32::from_rgba_premultiplied(
+                ch(p.color.r(), q.color.r()),
+                ch(p.color.g(), q.color.g()),
+                ch(p.color.b(), q.color.b()),
+                ch(p.color.a(), q.color.a()),
+            ),
+        }
+    };
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let Some(vs) = tri
+            .iter()
+            .map(|&i| mesh.vertices.get(i as usize).copied())
+            .collect::<Option<Vec<Vertex>>>()
+        else {
+            continue;
+        };
+        if vs.iter().all(|v| v.pos.distance(c) <= r) {
+            let base = out.vertices.len() as u32;
+            out.vertices.extend(vs);
+            out.indices.extend([base, base + 1, base + 2]);
+            continue;
+        }
+        let mut poly = vs;
+        for i in 0..edges.len() {
+            let (a, b) = (edges[i], edges[(i + 1) % edges.len()]);
+            let centre = side(a, b, c).signum();
+            let input = std::mem::take(&mut poly);
+            let n = input.len();
+            for j in 0..n {
+                let (p, q) = (&input[j], &input[(j + 1) % n]);
+                let (sp, sq) = (side(a, b, p.pos) * centre, side(a, b, q.pos) * centre);
+                if sp >= 0.0 {
+                    poly.push(*p);
+                }
+                if (sp >= 0.0) != (sq >= 0.0) {
+                    poly.push(lerp(p, q, sp / (sp - sq)));
+                }
+            }
+            if poly.len() < 3 {
+                break;
+            }
+        }
+        if poly.len() < 3 {
+            continue;
+        }
+        let base = out.vertices.len() as u32;
+        for k in 1..poly.len() as u32 - 1 {
+            out.indices.extend([base, base + k, base + k + 1]);
+        }
+        out.vertices.extend(poly);
+    }
+    out
+}
+
 /// The window behind the radar: nothing past the disc, so that the world
 /// shows round it (no fill, no shadow, no border).
 pub(crate) fn frame(frame: egui::Frame) -> egui::Frame {
-    frame
-        .fill(Color32::TRANSPARENT) // theme-guard: content — the radar is a disc over the world, nothing behind its corners
-        .shadow(egui::Shadow::NONE)
-        .stroke(Stroke::NONE)
+    frame.fill(Color32::TRANSPARENT).shadow(egui::Shadow::NONE).stroke(Stroke::NONE)
 }
 
 /// A label on a dark plate, the middle of its bottom edge at `at`.
@@ -986,6 +1107,58 @@ mod tests {
             cover.iter().all(|p| p.distance(c) <= 50.0 + 1e-3 && p.distance(c) >= 49.9),
             "{cover:?}"
         );
+    }
+
+    #[test]
+    fn painted_triangles_are_cut_to_the_disc() {
+        use egui::epaint::{Mesh, Vertex};
+        let c = pos2(0.0, 0.0);
+        let v = |x: f32, y: f32, a: u8| Vertex {
+            pos: pos2(x, y),
+            uv: pos2(x / 100.0, y / 100.0),
+            color: Color32::from_rgba_premultiplied(a, a, a, a),
+        };
+        // one triangle inside, one across the edge, one far outside
+        let mesh = Mesh {
+            vertices: vec![
+                v(0.0, 0.0, 200),
+                v(10.0, 0.0, 200),
+                v(0.0, 10.0, 200),
+                v(0.0, 0.0, 0),
+                v(100.0, 0.0, 200),
+                v(0.0, 100.0, 200),
+                v(300.0, 300.0, 255),
+                v(310.0, 300.0, 255),
+                v(300.0, 310.0, 255),
+            ],
+            indices: (0..9).collect(),
+            ..Mesh::default()
+        };
+        let cut = clip_mesh(&mesh, c, 50.0);
+        assert!(cut.vertices.iter().all(|v| v.pos.distance(c) <= 50.0 + 1e-3));
+        // the inside triangle is kept whole
+        assert_eq!(&cut.vertices[..3], &mesh.vertices[..3]);
+        // the cut one keeps a part, its colours and uvs carried along
+        assert!(cut.indices.len() > 3 && cut.indices.len().is_multiple_of(3));
+        let edge = cut
+            .vertices
+            .iter()
+            .find(|v| (v.pos.x - 50.0).abs() < 0.5 && v.pos.y.abs() < 0.5)
+            .expect("cut on the x axis");
+        assert!((edge.uv.x - 0.5).abs() < 0.01);
+        assert!((edge.color.a() as i32 - 100).abs() <= 2, "{:?}", edge.color);
+        assert!(cut.indices.iter().all(|&i| (i as usize) < cut.vertices.len()));
+    }
+
+    #[test]
+    fn the_corners_are_empty_space() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
+        assert!(on_disc(rect, rect.center()));
+        // on the bezel
+        assert!(on_disc(rect, pos2(100.0, 2.0)));
+        // the corners
+        assert!(!on_disc(rect, pos2(5.0, 5.0)));
+        assert!(!on_disc(rect, pos2(195.0, 195.0)));
     }
 
     #[test]

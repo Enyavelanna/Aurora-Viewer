@@ -995,9 +995,15 @@ impl MiniMap {
         let now = Instant::now();
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         opts.mini_scale = opts.mini_scale.clamp(MAP_SCALE_MIN, MAP_SCALE_MAX);
+        // Vulpex: past the tactical radar's bezel the map is empty space: no
+        // wheel, tooltip, pick, click or menu there (a drag started on the
+        // disc goes on)
+        let off_disc = crate::combat::tactical_map::active(&opts.tactical)
+            && !resp.dragged()
+            && resp.hover_pos().is_some_and(|m| !crate::combat::tactical_map::on_disc(rect, m));
 
         // --- input: wheel zoom, drag pan, auto-center ---
-        if interactive && resp.hovered() {
+        if interactive && resp.hovered() && !off_disc {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 let old = opts.mini_scale;
@@ -1188,7 +1194,10 @@ impl MiniMap {
             } else {
                 1.0
             };
-        let pointer = resp.hover_pos();
+        let pointer = resp.hover_pos().filter(|_| !off_disc);
+        // Vulpex: what is painted from here to the tracking beacon is cut to
+        // the radar's disc (contacts, markers, pings and their labels)
+        let clip_from = tac.then(|| crate::combat::tactical_map::painter_len(&painter));
         let k = super::colors::get();
         let mut closest: Option<(f32, Uuid, Vec3, bool)> = None;
         let mut under: Vec<Uuid> = Vec::new();
@@ -1355,6 +1364,22 @@ impl MiniMap {
             let sp = view.to_screen(t.x, t.y);
             draw_tracking(&painter, rect, sp, TRACK_COLOR, t.z - cam.pos.z, None);
         }
+        if let Some(from) = clip_from {
+            crate::combat::tactical_map::clip_painted(&painter, from, view.center, radar_r);
+            // the pings and the tracked place past the disc: pins on its bezel
+            let me_g = to_global(world, me_pos);
+            let pings = opts.tactical.session.pings.iter().filter(|_| opts.tactical.pings_enabled);
+            let places = pings
+                .map(|p| (p.marker.position, crate::combat::tactical::color(p.marker.color)))
+                .chain(world.map.track.iter().map(|t| ([t.x, t.y, t.z as f64], TRACK_COLOR)));
+            for (at, color) in places {
+                let sp = view.to_screen(at[0], at[1]);
+                if let Some(dir) = crate::combat::tactical_map::ring_direction(view.center, radar_r, sp) {
+                    let distance = ((at[0] - me_g.0).hypot(at[1] - me_g.1) as f32).hypot(at[2] as f32 - me_pos.z);
+                    self.tactical.pin(dir, color, distance);
+                }
+            }
+        }
 
         // --- self ---
         let me = world.agent.position;
@@ -1411,7 +1436,7 @@ impl MiniMap {
             draw_directions(&painter, rect, rot);
         }
 
-        if !interactive {
+        if !interactive || off_disc {
             return actions;
         }
 
