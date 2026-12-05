@@ -23,3 +23,5 @@ tactical-colors-title = Avatar colours
 tactical-dots-enabled-help = Use the size, outline and colours below for the avatars on the mini-map.
 tactical-outline = Outline colour
 tactical-player-color = Avatar colour
+combat-vehicle-armour = Vehicle armour
+combat-vehicle-armour-switch = Show the armour of the vehicle you’re seated in

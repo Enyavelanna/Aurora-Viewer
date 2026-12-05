@@ -18,6 +18,7 @@ pub(crate) mod tactical_map;
 pub(crate) mod transfer;
 pub(crate) mod ui;
 pub(crate) mod undo;
+pub(crate) mod vehicle;
 pub(crate) mod wire;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ pub(crate) struct Settings {
     pub marker_color: [u8; 4],
     pub marker_opacity: f32,
     pub marker_seconds: f32,
+    /// The armour of the vehicle you are seated in, as a bar (`vehicle`).
+    pub vehicle_hp: bool,
     /// Mouselook turn follows the zoom: 0 (off) to 1 (same on-screen speed as unzoomed).
     pub zoom_sensitivity: f32,
     pub feed: bool,
@@ -105,6 +108,7 @@ impl Default for Settings {
             marker_color: [255, 255, 255, 230],
             marker_opacity: 1.0,
             marker_seconds: 0.25,
+            vehicle_hp: true,
             zoom_sensitivity: 0.0,
             feed: false,
             feed_position: [0.98, 0.35],
@@ -304,6 +308,8 @@ pub(crate) struct State {
     pub received: u64,
     pub lost: u64,
     pub display: Display,
+    /// The vehicle armour bar's last reading.
+    pub vehicle: vehicle::Tracker,
 }
 impl State {
     /// Keeps the switch the kill feed uses up to date.

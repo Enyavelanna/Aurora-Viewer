@@ -39,6 +39,16 @@ fade switch and UI scaling. Nearby callers' labels must not overlap or lose owne
 | `AURORA_DEMO_COMBAT=feed`, `feed-cards` | Kill feed in its test mode (made-up kills you can drag), compact or card style; use with `AURORA_DEMO_OPTIONS=combat/1` to see its settings card. |
 | `AURORA_DEMO_COMBAT=allies` | Ally the title "Aurora" (worn by every demo avatar) and the nearest avatar by name; use with `AURORA_DEMO_OPTIONS=combat/7`. |
 | `AURORA_DEMO_COMBAT=radar` | The mini-map's tactical radar zoomed in to about 7 m (capture at frame 700; the demo zooms back out later): avatars of the sim past the disc show as pins on its bezel. |
+| `AURORA_DEMO_COMBAT=vehicle` | Sit on a prim showing a stock LBA armour text that loses hit points every two seconds: the vehicle armour bar (details below). |
+
+`AURORA_DEMO_COMBAT=vehicle` sits our avatar on the nearest prim of the plaza at
+frame 300. From frame 360 that prim shows the floating text of a stock LBA v2.32
+armour (`[LBA]`, `[hp/250]`, a bar), stepping 250, 250, 180, 120, 60, 25 every
+120 frames, then again. The bar over the bottom of the window reads the same
+numbers, turns amber under half and red under a quarter, and its edge lights red
+for a moment at each drop. The log says `demo vehicle: armour set to …, read …`
+each step: the reading must match. Capture at frames 420 (full) and 900 (red).
+Stand up: the bar goes away. Combat > Feedback > Vehicle armor switches it off.
 
 `AURORA_DEMO_COMBAT=navigation` creates explicit pings around the demo avatar,
 including a grouped help/contact direction, without the medal or journal window.

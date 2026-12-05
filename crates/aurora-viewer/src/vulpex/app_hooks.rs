@@ -142,6 +142,10 @@ impl App {
 
     /// The `AURORA_DEMO_COMBAT` scenarios (docs/TESTING.md, "Combat 2.0").
     fn vulpex_demo(&mut self) {
+        if std::env::var("AURORA_DEMO_COMBAT").is_ok_and(|value| value == "vehicle") {
+            self.vulpex_demo_vehicle();
+            return;
+        }
         let ping_demo = std::env::var("AURORA_DEMO_COMBAT").is_ok_and(|value| matches!(value.as_str(), "pings" | "ping-wheel"));
         let navigation_demo = ping_demo || std::env::var("AURORA_DEMO_COMBAT").is_ok_and(|value| value == "navigation");
         if self.frame_count == 600 {
@@ -318,6 +322,43 @@ impl App {
                     ((self.frame_count - 600) / 240) as usize % 4,
                 );
             }
+        }
+    }
+
+    /// `AURORA_DEMO_COMBAT=vehicle`: our avatar sits on the nearest prim of
+    /// the plaza (frame 300), which shows the floating text of a stock LBA
+    /// v2.32 armour losing hit points every two seconds from frame 360, so
+    /// the vehicle armour bar fills, turns amber, then red, and its edge
+    /// lights at each drop.
+    fn vulpex_demo_vehicle(&mut self) {
+        const MAX: f32 = 250.0;
+        const STEPS: [f32; 6] = [250.0, 250.0, 180.0, 120.0, 60.0, 25.0];
+        match self.frame_count {
+            240 => {
+                self.settings.combat.enabled = true;
+                self.settings.combat.vehicle_hp = true;
+            }
+            300 => self.demo_sit_on_nearest_prim(),
+            frame if frame >= 360 && (frame - 360).is_multiple_of(120) => {
+                let hp = STEPS[((frame - 360) / 120) as usize % STEPS.len()];
+                let objects = &mut self.world.objects;
+                let root = objects
+                    .index_of_uuid(&self.world.agent_id)
+                    .and_then(|i| objects.get(i))
+                    .and_then(|avatar| objects.parent_of(avatar))
+                    .map(|seat| objects.linkset_root(seat));
+                if let Some(o) = root.and_then(|i| objects.get_mut(i)) {
+                    let left = hp / MAX;
+                    // LBA's own colour: red to green with the hit points left
+                    o.text_color = [((1.0 - left) * 255.0) as u8, (left * 255.0) as u8, 0, 255];
+                    o.text = crate::combat::vehicle::lba_text(hp, MAX);
+                }
+                log::info!(
+                    "demo vehicle: armour set to {hp}/{MAX}, read {:?}",
+                    crate::combat::vehicle::seated(&self.world).map(|(_, armour)| armour)
+                );
+            }
+            _ => {}
         }
     }
 

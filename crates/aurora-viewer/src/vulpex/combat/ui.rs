@@ -51,6 +51,9 @@ pub(crate) fn overlays(
             ctx.request_repaint();
         }
     }
+    if cfg.vehicle_hp {
+        super::vehicle::show(ctx, p, world, &mut state.vehicle, now);
+    }
     let mut edit = super::feed::Edit::default();
     if cfg.feed || cfg.feed_test {
         let entries = if cfg.feed_test {

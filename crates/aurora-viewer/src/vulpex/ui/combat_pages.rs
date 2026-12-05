@@ -134,12 +134,13 @@ fn tools_off(s: &Settings) -> bool {
 
 /// The switches the overview draws, in its order: its count says how many
 /// of these are on, so it never disagrees with what is under it.
-fn overview_switches(c: &crate::combat::Settings, t: &Tactical) -> [bool; 10] {
+fn overview_switches(c: &crate::combat::Settings, t: &Tactical) -> [bool; 11] {
     [
         c.journal,
         c.feed,
         c.killmarker,
         c.kill_sound,
+        c.vehicle_hp,
         c.voices,
         c.medals,
         t.tools_enabled,
@@ -169,6 +170,7 @@ fn overview(ui: &mut egui::Ui, p: &Palette, s: &mut Settings, d: &Settings) -> b
                 **changed |= switch_row(ui, p, &mut s.combat.feed, tr!("combat-feed"), "");
                 **changed |= switch_row(ui, p, &mut s.combat.killmarker, tr!("combat-killmarker"), "");
                 **changed |= switch_row(ui, p, &mut s.combat.kill_sound, tr!("combat-kill-sound"), "");
+                **changed |= switch_row(ui, p, &mut s.combat.vehicle_hp, tr!("combat-vehicle-armour"), "");
             });
             gap(ui);
             Card::new("star-filled", tr!("combat-page-rewards")).show(ui, p, |ui| {
@@ -248,6 +250,19 @@ fn feedback(ui: &mut egui::Ui, p: &Palette, s: &mut Settings, d: &Settings, r: &
             {
                 before_combat(&mut s.maps.tactical, c, tr!("combat-killmarker"));
                 (c.killmarker, c.marker_size, c.marker_seconds, c.marker_opacity, c.marker_color) = marker_default;
+                **changed = true;
+            }
+            gap(ui);
+            let c = &mut s.combat;
+            if Card::new("shield-filled", tr!("combat-vehicle-armour"))
+                .help(tr!("combat-vehicle-armour-help"))
+                .modified(c.vehicle_hp != dc.vehicle_hp)
+                .show(ui, p, |ui| {
+                    **changed |= switch_row(ui, p, &mut c.vehicle_hp, tr!("combat-vehicle-armour-switch"), "");
+                })
+            {
+                before_combat(&mut s.maps.tactical, c, tr!("combat-vehicle-armour"));
+                c.vehicle_hp = dc.vehicle_hp;
                 **changed = true;
             }
         },
