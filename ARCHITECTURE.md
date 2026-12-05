@@ -2565,6 +2565,8 @@ The brand surfaces (splash, login and loading sky, login card lights, rez effect
 `vulpex/brand.rs`; the wide login stage (`vulpex/login_stage.rs`) draws each account's own background picture
 (`vulpex/login_backdrop.rs`, kept under `config_dir()/login-backgrounds`) and animates (picture drift, rising
 embers, entrance of a newly shown account; still under Reduce motion).
+`vulpex/staff.rs` holds the Vulpex team's avatar keys and the warm colours of its staff mark
+(`world::staff::Mark::Vulpex`, drawn by `ui/nameplate/mark.rs` and `ui/staff.rs` like Aurora's, with the fox icon).
 Combat 2.0 lives in `vulpex/combat.rs` and `vulpex/combat/{ui,wire,awards,allies,journal,pings,ping_ui,navigation,sets,tactical,tactical_map,transfer,undo}.rs`,
 with `vulpex/ui/combat_window.rs`, `combat_rewards.rs`, `combat_allies.rs`, `combat_editor.rs`, and its tabs of cards in `combat_pages.rs`, `combat_cards.rs` and `combat_sharing.rs`
 (re-exported as `crate::combat` and `crate::ui::combat_*`).

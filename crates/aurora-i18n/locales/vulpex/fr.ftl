@@ -546,3 +546,7 @@ vulpex-login-background-reset = Utiliser la photo du profil
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpex Viewer " }{ $version }
 vulpex-window-title-named = { "Vulpex Viewer " }{ $version }{ " - " }{ $t }
+
+# The Vulpex team's staff mark (crates/aurora-viewer/src/vulpex/staff.rs)
+vulpex-nameplate-staff = Vulpex Team
+vulpex-nameplate-staff-tooltip = Membre de l'équipe de Vulpex Viewer
