@@ -1,5 +1,5 @@
-//! Vulpex's share of `settings.json`: the upgrades of older Combat settings,
-//! run from Aurora's `Settings::load_from` and `sanitized` through one-line
+//! Vulpex's share of `settings.json`: the upgrades of older Combat settings
+//! and of Aurora's default chat colours, run from Aurora's `Settings::load_from` and `sanitized` through one-line
 //! hooks.
 
 use std::path::Path;
@@ -38,6 +38,7 @@ pub(crate) fn sanitize(settings: &mut crate::settings::Settings) {
     settings.combat.migrate_rewards();
     settings.maps.tactical.migrate_audience();
     settings.maps.tactical.allies.sanitize();
+    crate::vulpex::theme::upgrade_chat_colors(&mut settings.colors);
 }
 
 /// Copy the settings file beside itself once, before an upgrade rewrites it.

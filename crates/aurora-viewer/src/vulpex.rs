@@ -8,6 +8,7 @@
 //! - `login_backdrop`: each saved account's own background picture on the
 //!   login stage.
 //! - `settings`: the upgrades of older Combat settings.
+//! - `theme`: the default skin colours, in the brand palette.
 //! - `ui`: the Combat windows and their pages.
 //! - `app_hooks.rs`, `map_export.rs`, `bridge_hooks.rs`, `login_stage.rs` and
 //!   `minimap_tests.rs` are children of Aurora modules (`app`,
@@ -24,4 +25,5 @@ pub(crate) mod crash;
 pub(crate) mod fonts;
 pub(crate) mod login_backdrop;
 pub(crate) mod settings;
+pub(crate) mod theme;
 pub(crate) mod ui;

@@ -2460,7 +2460,8 @@ pub struct ColorSettings {
 
 impl Default for ColorSettings {
     fn default() -> Self {
-        ColorSettings {
+        // Vulpex: the brand's colours (src/vulpex/theme.rs).
+        crate::vulpex::theme::chat_colors(ColorSettings {
             relation_names: true,
             tag_me: hex(0xFFFFFF),
             tag_friend: hex(0x818CF8),
@@ -2501,7 +2502,7 @@ impl Default for ColorSettings {
             mention_text: hex(0xFCD34D),
             mention_residents: hex(0x8B5CF6),
             mention_me: hex(0x4F46E5),
-        }
+        })
     }
 }
 
