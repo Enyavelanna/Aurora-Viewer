@@ -24,7 +24,8 @@
 //! Vulpex only: Firestorm has no such map. It draws what the viewer already
 //! knows and writes nothing anywhere. Aurora's `ui::minimap::MiniMap::draw`
 //! calls in through short hooks (`active`, `Cache::under`, `contact`,
-//! `Cache::pin`, `me`, `Cache::over`).
+//! `Cache::take`, `Cache::pin`, `Cache::ping_names`, `me`, `me_area`,
+//! `Cache::over`).
 use super::tactical::Settings;
 use crate::{ui::minimap::View, world::World};
 use aurora_i18n::tr;
@@ -300,6 +301,9 @@ pub(crate) struct Cache {
     z: f32,
     /// This frame's pins, drawn on the bezel by `over`.
     pins: Vec<Pin>,
+    /// This frame's places of you and the contacts with their tags, which
+    /// the ping names keep clear of.
+    taken: Vec<Rect>,
 }
 
 impl Cache {
@@ -307,6 +311,20 @@ impl Cache {
     /// at its bearing, `distance` metres away.
     pub(crate) fn pin(&mut self, dir: Vec2, color: Color32, distance: f32) {
         self.pins.push(Pin { dir, color, distance });
+    }
+
+    /// A place a ping name must not cover (a contact and its tag, you).
+    pub(crate) fn take(&mut self, area: Rect) {
+        self.taken.push(area);
+    }
+
+    /// The ping names of this frame, kept inside `disc` and off what was
+    /// taken.
+    pub(crate) fn ping_names(&mut self, disc: (Pos2, f32)) -> PingNames<'_> {
+        PingNames {
+            disc,
+            taken: &mut self.taken,
+        }
     }
 
     fn refresh(&mut self, world: &World, center: (f64, f64), half_m: f64, z: f32, band: f32, now: Instant) {
@@ -329,6 +347,7 @@ impl Cache {
     /// the danger zones.
     pub(crate) fn under(&mut self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &mut Settings, now: Instant) {
         self.pins.clear();
+        self.taken.clear();
         // the disc only: past it the world shows through
         let (c, radius) = (view.center, radar_radius(rect));
         painter.circle_filled(c, radius, GROUND);
@@ -885,7 +904,7 @@ pub(crate) fn height_text(dz: f32) -> String {
 /// or `HOSTILE`), a dark edge, a tag beside it. Past the level band it is
 /// hollow and its tag ends with its height difference; within the band, a
 /// small arrow says when it stands well above or below you.
-pub(crate) fn contact(painter: &egui::Painter, at: Pos2, r: f32, color: Color32, dz: Option<f32>, band: f32, tag: &str) {
+pub(crate) fn contact(painter: &egui::Painter, at: Pos2, r: f32, color: Color32, dz: Option<f32>, band: f32, tag: &str) -> Rect {
     let s = r.clamp(3.5, 9.0);
     let square = Rect::from_center_size(at, vec2(s * 2.0, s * 2.0));
     let off_level = dz.is_some_and(|dz| dz.abs() > band);
@@ -912,9 +931,78 @@ pub(crate) fn contact(painter: &egui::Painter, at: Pos2, r: f32, color: Color32,
         }
         label.push_str(&height_text(dz));
     }
+    let mut area = square.expand(1.0);
     if !label.is_empty() {
-        crate::ui::minimap::text_shadow(painter, pos2(square.right() + 9.0, at.y), Align2::LEFT_CENTER, &label, 10.0, color);
+        area = area.union(crate::ui::minimap::text_shadow(
+            painter,
+            pos2(square.right() + 9.0, at.y),
+            Align2::LEFT_CENTER,
+            &label,
+            10.0,
+            color,
+        ));
     }
+    area
+}
+
+/// The ping names on the radar: smaller than on the classic map, and moved
+/// off your arrow and the contacts' tags (the classic map draws them under
+/// the ping, where a ping at your feet covers you).
+pub(crate) struct PingNames<'a> {
+    disc: (Pos2, f32),
+    taken: &'a mut Vec<Rect>,
+}
+
+impl PingNames<'_> {
+    /// The name of a ping whose icon, `icon` pixels in radius, is at `at`.
+    pub(crate) fn paint(&mut self, painter: &egui::Painter, at: Pos2, icon: f32, text: &str, color: Color32) {
+        let size = painter
+            .layout_no_wrap(text.to_owned(), FontId::proportional(PING_NAME), color)
+            .size()
+            + vec2(1.0, 1.0);
+        let spot = ping_name_spot(at, icon + 3.0, size, self.disc, self.taken);
+        crate::ui::minimap::text_shadow(painter, spot.min, Align2::LEFT_TOP, text, PING_NAME, color);
+        self.taken.push(spot);
+    }
+}
+
+/// Size of a ping name on the radar, points.
+const PING_NAME: f32 = 10.0;
+
+/// Where a ping name of `size` goes: beside the ping, `gap` pixels from its
+/// centre, pushed away from the middle of the disc (where you are), or
+/// turned around the ping until it sits inside the disc and off every
+/// `taken` place. With no free place it takes the first one inside the disc
+/// (past the disc the name would be cut away), then the outward one.
+pub(crate) fn ping_name_spot(at: Pos2, gap: f32, size: Vec2, disc: (Pos2, f32), taken: &[Rect]) -> Rect {
+    let (c, r) = disc;
+    let out = at - c;
+    let base = if out.length() > 1.0 { out.normalized() } else { vec2(0.0, -1.0) };
+    let place = |dir: Vec2| {
+        let reach = gap + dir.x.abs() * size.x * 0.5 + dir.y.abs() * size.y * 0.5;
+        Rect::from_center_size(at + dir * reach, size)
+    };
+    let inside = |spot: &Rect| {
+        [spot.left_top(), spot.right_top(), spot.left_bottom(), spot.right_bottom()]
+            .iter()
+            .all(|q| q.distance(c) <= r)
+    };
+    let spots: Vec<Rect> = [0.0_f32, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+        .into_iter()
+        .map(|deg| place(egui::emath::Rot2::from_angle(deg.to_radians()) * base))
+        .collect();
+    spots
+        .iter()
+        .find(|spot| inside(spot) && !taken.iter().any(|t| t.intersects(**spot)))
+        .or_else(|| spots.iter().find(|spot| inside(spot)))
+        .copied()
+        .unwrap_or(spots[0])
+}
+
+/// The place of your arrow (`me`), kept clear by the ping names.
+pub(crate) fn me_area(view: &View, at: (f64, f64), r: f32) -> Rect {
+    let s = r.clamp(5.0, 10.0) * 1.3 * 1.4 + 2.0;
+    Rect::from_center_size(view.to_screen(at.0, at.1), vec2(s * 2.0, s * 2.0))
 }
 
 /// The tag of a contact: an ally's name, anyone else's distance from you.
@@ -1172,6 +1260,29 @@ mod tests {
         assert!(e.y < -0.99, "{e:?}");
         let n = screen_dir(&east_up, std::f32::consts::FRAC_PI_2);
         assert!(n.x < -0.99, "{n:?}");
+    }
+
+    #[test]
+    fn ping_names_keep_off_you_and_the_contacts() {
+        let disc = (pos2(100.0, 100.0), 150.0);
+        let size = vec2(60.0, 12.0);
+        let me = Rect::from_center_size(disc.0, vec2(30.0, 30.0));
+        // a ping right at your feet: its name leaves your arrow alone
+        let spot = ping_name_spot(pos2(104.0, 98.0), 10.0, size, disc, &[me]);
+        assert!(!spot.intersects(me), "{spot:?}");
+        // a ping east of you: its name goes further east, away from you
+        let east = ping_name_spot(pos2(130.0, 100.0), 10.0, size, disc, &[me]);
+        assert!(east.left() > 130.0 && !east.intersects(me), "{east:?}");
+        // a contact's tag where the name would go: it turns aside
+        let tag = Rect::from_min_size(pos2(138.0, 90.0), vec2(40.0, 20.0));
+        let aside = ping_name_spot(pos2(130.0, 100.0), 10.0, size, disc, &[me, tag]);
+        assert!(!aside.intersects(tag) && !aside.intersects(me), "{aside:?}");
+        // near the bezel it stays inside the disc, even with nowhere free
+        let disc = (pos2(100.0, 100.0), 90.0);
+        let edge = ping_name_spot(pos2(180.0, 100.0), 10.0, size, disc, &[me]);
+        for q in [edge.left_top(), edge.right_top(), edge.left_bottom(), edge.right_bottom()] {
+            assert!(q.distance(disc.0) <= disc.1, "{edge:?}");
+        }
     }
 
     #[test]

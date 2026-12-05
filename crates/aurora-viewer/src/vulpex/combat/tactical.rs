@@ -1174,7 +1174,9 @@ impl Settings {
         self.session.pending_contacts.retain(|_, at| at.elapsed().as_secs() < 120);
         self.session.ping_controls.retain(|p| p.at.elapsed().as_secs() < 60);
     }
-    pub fn map(&self, painter: &egui::Painter, view: &View, world: &World) {
+    /// The markers and the pings on the mini-map; `names` (the radar) places
+    /// the ping names off you and the contacts instead of under the ping.
+    pub fn map(&self, painter: &egui::Painter, view: &View, world: &World, mut names: Option<super::tactical_map::PingNames<'_>>) {
         if !self.available() {
             return;
         }
@@ -1194,7 +1196,16 @@ impl Settings {
                 if ping.acknowledged || !ping.responders.is_empty() {
                     marker.name.push_str("  ✓");
                 }
-                self.paint_map(painter, view, &marker);
+                match names.as_mut() {
+                    Some(names) => {
+                        self.paint_named(painter, view, &marker, false);
+                        if self.labels {
+                            let at = view.to_screen(ping.marker.position[0], ping.marker.position[1]);
+                            names.paint(painter, at, self.size, &marker.name, color(ping.marker.color));
+                        }
+                    }
+                    None => self.paint_map(painter, view, &marker),
+                }
                 paint_icon(
                     painter,
                     view.to_screen(ping.marker.position[0], ping.marker.position[1]),
