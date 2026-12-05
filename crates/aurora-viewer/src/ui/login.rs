@@ -620,18 +620,20 @@ fn glass_card<R>(
         let outer = response.response.rect;
         // inside the border of the frame
         let rect = outer.shrink(1.0);
+        // Vulpex: the card's lights and brand line in the brand's colours
+        let sky = crate::vulpex::brand::sky(p);
         let strength = if accent { 1.0 } else { 0.6 } + hover * 0.45;
         let lights = vec![
             super::aurora_bg::radial_glow_shape(
                 outer.left_top() + Vec2::new(outer.width() * 0.18, outer.height() * 0.12),
                 outer.width() * 0.95,
-                p.violet,
+                sky.violet,
                 0.24 * strength,
             ),
             super::aurora_bg::radial_glow_shape(
                 outer.right_bottom() - Vec2::new(outer.width() * 0.12, outer.height() * 0.14),
                 outer.width() * 0.8,
-                p.teal,
+                sky.teal,
                 0.13 * strength,
             ),
         ];
@@ -651,7 +653,7 @@ fn glass_card<R>(
         );
         let top = |height: f32| egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
         if accent {
-            shapes.push(strip(top(2.0), &[(0.0, p.violet), (1.0, p.teal)]));
+            shapes.push(strip(top(2.0), &[(0.0, sky.violet), (1.0, sky.teal)]));
         } else {
             let lit = p.ink.gamma_multiply(0.30);
             shapes.push(strip(
