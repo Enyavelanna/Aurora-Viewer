@@ -181,7 +181,7 @@ impl Splash {
                     ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::splat(LOGO)));
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new("Aurora Viewer").size(19.0).strong().color(p.ink));
+                ui.label(RichText::new(vulpex_brand::NAME).size(19.0).strong().color(p.ink));
                 ui.label(RichText::new(&self.version).size(11.0).color(p.muted_dim));
                 ui.add_space(18.0);
                 ui.allocate_ui(Vec2::new(BAR, 30.0), |ui| {
@@ -213,7 +213,8 @@ impl Splash {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(dims[0] as f32, dims[1] as f32) / ppp);
             let clipped = context.tessellate(background(&self.palette, &context, rect), ppp);
             let mut pixels = vec![0; dims[0] * dims[1]];
-            self.painter.fill_and_draw(&mut pixels, dims, &clipped, ppp, self.palette.navy);
+            self.painter
+                .fill_and_draw(&mut pixels, dims, &clipped, ppp, crate::vulpex::brand::sky(&self.palette).navy);
             self.background = Some((dims, pixels));
         }
         let surface = self.surface.as_mut().ok_or_else(|| anyhow::anyhow!("no splash surface"))?;
@@ -267,6 +268,8 @@ impl Splash {
 /// border of the overlays. Painted once: the sky stands still here.
 fn background(p: &Palette, ctx: &egui::Context, rect: egui::Rect) -> Vec<egui::epaint::ClippedShape> {
     use crate::ui::aurora_bg;
+    // Vulpex: the lights and the brand line in the brand's colours
+    let p = &crate::vulpex::brand::sky(p);
     let lights = vec![
         aurora_bg::radial_glow_shape(
             rect.left_top() + Vec2::new(rect.width() * 0.18, rect.height() * 0.12),

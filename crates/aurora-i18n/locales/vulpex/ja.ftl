@@ -257,7 +257,7 @@ combat-editor-import-set = セットを読み込む…
 combat-editor-file-saved = 保存しました: { $name }
 combat-editor-file-failed = ファイルを保存できませんでした。
 combat-editor-file-imported = 読み込みました: { $name }
-combat-editor-file-unreadable = このファイルは Aurora が読めるマーカーセットではありません。
+combat-editor-file-unreadable = このファイルは Vulpex が読めるマーカーセットではありません。
 combat-page-feedback = フィードバック
 combat-journal-title = 戦闘ログ
 combat-page-rewards = アワード
@@ -499,6 +499,9 @@ vulpex-login-version = Vulpexビューア　v{ $value0 }
 vulpex-login-enter-key = Enter
 vulpex-login-keys-hint = でログイン　·　← →　で別のアカウント
 vulpex-login-keys-hint-add = でアカウントを追加
+vulpex-login-background = 背景画像
+vulpex-login-background-choose = 画像を選択…
+vulpex-login-background-reset = プロフィール画像を使用
 
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpexビューア" }{ $version }

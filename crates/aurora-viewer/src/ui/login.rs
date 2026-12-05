@@ -66,6 +66,8 @@ pub struct LoginForm {
     pub transition: Option<derez::Transition>,
     pub portraits: std::collections::HashMap<uuid::Uuid, egui::TextureHandle>,
     pub portrait_rx: Option<crossbeam_channel::Receiver<(uuid::Uuid, egui::ColorImage)>>,
+    /// Vulpex: the accounts' own background pictures on the wide login stage.
+    pub vulpex_backdrop: crate::vulpex::login_backdrop::State,
     pub password: String,
     /// "Create an account" was pressed: the page the app opens
     /// (`ui/signup.rs`).
@@ -620,18 +622,20 @@ fn glass_card<R>(
         let outer = response.response.rect;
         // inside the border of the frame
         let rect = outer.shrink(1.0);
+        // Vulpex: the card's lights and brand line in the brand's colours
+        let sky = crate::vulpex::brand::sky(p);
         let strength = if accent { 1.0 } else { 0.6 } + hover * 0.45;
         let lights = vec![
             super::aurora_bg::radial_glow_shape(
                 outer.left_top() + Vec2::new(outer.width() * 0.18, outer.height() * 0.12),
                 outer.width() * 0.95,
-                p.violet,
+                sky.violet,
                 0.24 * strength,
             ),
             super::aurora_bg::radial_glow_shape(
                 outer.right_bottom() - Vec2::new(outer.width() * 0.12, outer.height() * 0.14),
                 outer.width() * 0.8,
-                p.teal,
+                sky.teal,
                 0.13 * strength,
             ),
         ];
@@ -651,7 +655,7 @@ fn glass_card<R>(
         );
         let top = |height: f32| egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
         if accent {
-            shapes.push(strip(top(2.0), &[(0.0, p.violet), (1.0, p.teal)]));
+            shapes.push(strip(top(2.0), &[(0.0, sky.violet), (1.0, sky.teal)]));
         } else {
             let lit = p.ink.gamma_multiply(0.30);
             shapes.push(strip(
@@ -847,7 +851,7 @@ pub fn show(
                     super::aurora_bg::radial_glow(&painter, r.center(), 150.0, p.violet, 0.42);
                 }
                 ui.add_space(2.0);
-                ui.label(RichText::new("Aurora Viewer").size(34.0).strong().color(p.ink));
+                ui.label(RichText::new(vulpex_brand::NAME).size(34.0).strong().color(p.ink));
                 ui.label(RichText::new(client_tagline()).size(13.0).color(p.violet_pale));
                 ui.add_space(18.0);
             });
