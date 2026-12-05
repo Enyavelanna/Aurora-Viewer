@@ -21,8 +21,15 @@
 //! A `theme.json` of a skin still overrides any of these, and the
 //! high-contrast and colour-blind palettes are applied on top as before.
 
+use crate::settings::{ColorSettings, Rgba};
 use crate::theme::Theme;
 use vulpex_brand::colors::{APRICOT, CHALK, COPPER, GRAPHITE};
+
+/// A `#RRGGBB` brand constant as a settings colour.
+fn rgba(s: &str) -> Rgba {
+    let c = crate::theme::hex(s);
+    [c.r(), c.g(), c.b(), 255]
+}
 
 /// Aurora's default theme in Vulpex's colours (`Theme::default`).
 pub(crate) fn brand(aurora: Theme) -> Theme {
@@ -55,6 +62,38 @@ pub(crate) fn brand(aurora: Theme) -> Theme {
     }
 }
 
+/// Aurora's chat, name tag and mini-map colours in Vulpex's
+/// (`ColorSettings::default`).
+pub(crate) fn chat_colors(aurora: ColorSettings) -> ColorSettings {
+    let (chalk, apricot, copper, graphite) = (rgba(CHALK), rgba(APRICOT), rgba(COPPER), rgba(GRAPHITE));
+    let (muted, muted_dim, pale) = (rgba("#A8A39C"), rgba("#7E7973"), rgba("#FFE3C9"));
+    ColorSettings {
+        tag_friend: apricot,
+        tag_muted: muted_dim,
+        tag_match: chalk,
+        tag_mismatch: chalk,
+        map_me: copper,
+        map_friend: apricot,
+        map_muted: muted_dim,
+        chat_mine: muted,
+        chat_others: chalk,
+        chat_friends: apricot,
+        chat_muted: muted_dim,
+        chat_system: muted,
+        // between Copper and Apricot, apart from the friends' Apricot
+        chat_object_im: rgba("#F7AE7E"),
+        chat_urls: copper,
+        chat_slurl: copper,
+        sender_avatar: pale,
+        // Graphite text on a Copper (you) or Apricot (others) pill, as on
+        // the brand's buttons (Aurora: amber on violet and indigo)
+        mention_text: graphite,
+        mention_residents: apricot,
+        mention_me: copper,
+        ..aurora
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::theme::{Theme, hex};
@@ -80,6 +119,45 @@ mod tests {
         assert_eq!(p.ink, hex(vulpex_brand::colors::CHALK));
         assert_eq!(p.on_accent, hex(vulpex_brand::colors::GRAPHITE));
         assert_eq!(p.bar, hex(vulpex_brand::colors::GRAPHITE));
+    }
+
+    /// The chat, name tag and mini-map defaults: no Aurora violet, indigo
+    /// or teal left, and the mentions read on their pill.
+    #[test]
+    fn the_chat_colours_wear_the_brand_colours() {
+        let k = crate::settings::ColorSettings::default();
+        let c = |v: crate::settings::Rgba| Color32::from_rgb(v[0], v[1], v[2]);
+        let aurora = [
+            "#8B5CF6", "#4F46E5", "#818CF8", "#A78BFA", "#C4B5FD", "#5EEAD4", "#E8EDFB", "#9AA6C6", "#6F7BA0",
+        ]
+        .map(hex);
+        for (name, v) in [
+            ("tag_friend", k.tag_friend),
+            ("map_me", k.map_me),
+            ("map_friend", k.map_friend),
+            ("chat_mine", k.chat_mine),
+            ("chat_others", k.chat_others),
+            ("chat_friends", k.chat_friends),
+            ("chat_object_im", k.chat_object_im),
+            ("chat_urls", k.chat_urls),
+            ("chat_slurl", k.chat_slurl),
+            ("sender_avatar", k.sender_avatar),
+            ("mention_residents", k.mention_residents),
+            ("mention_me", k.mention_me),
+        ] {
+            assert!(!aurora.contains(&c(v)), "{name} is still Aurora's");
+        }
+        let panel = Theme::default().skin_palette().panel;
+        for (name, v) in [
+            ("chat_others", k.chat_others),
+            ("chat_mine", k.chat_mine),
+            ("chat_urls", k.chat_urls),
+            ("sender_avatar", k.sender_avatar),
+        ] {
+            assert!(contrast(c(v), panel) >= 4.5, "{name} on a panel");
+        }
+        assert!(contrast(c(k.mention_text), c(k.mention_me)) >= 4.5);
+        assert!(contrast(c(k.mention_text), c(k.mention_residents)) >= 4.5);
     }
 
     #[test]
