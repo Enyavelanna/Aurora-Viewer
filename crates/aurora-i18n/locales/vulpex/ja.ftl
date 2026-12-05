@@ -516,3 +516,7 @@ vulpex-window-title-named = { "Vulpexビューア" }{ $version }{ "‐" }{ $t }
 
 # The northern lights' brand preset (crates/aurora-viewer/src/ui/weather_window.rs)
 vulpex-weather-northern-lights-colours-choice-tip = 全体が緑、上が紫、強い嵐のときのように上が赤、または Vulpex の銅色とアプリコット
+
+# The Vulpex team's staff mark (crates/aurora-viewer/src/vulpex/staff.rs)
+vulpex-nameplate-staff = Vulpex Team
+vulpex-nameplate-staff-tooltip = Vulpexビューアチームのメンバー

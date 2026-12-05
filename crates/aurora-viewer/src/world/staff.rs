@@ -52,6 +52,8 @@ const TEAM: &[Uuid] = &[
 pub enum Mark {
     /// The Aurora team.
     Aurora,
+    /// The Vulpex team (`vulpex/staff.rs`).
+    Vulpex,
     /// A Linden Lab employee: the last name "Linden" (LLMuteList::isLinden),
     /// on the Second Life grids only (OpenSim names are anyone's).
     Linden,
@@ -65,6 +67,9 @@ pub fn is_staff(id: &Uuid) -> bool {
 /// The mark of `id`, if any: the Aurora team by key; Linden Lab by the
 /// legacy name of the cached avatar name (a display name can say anything).
 pub fn mark(world: &World, id: &Uuid) -> Option<Mark> {
+    if crate::vulpex::staff::is_staff(id) {
+        return Some(Mark::Vulpex);
+    }
     if is_staff(id) {
         return Some(Mark::Aurora);
     }
@@ -84,7 +89,9 @@ pub fn mark_named(id: &Uuid, legacy: &str) -> Option<Mark> {
 
 /// `mark_named` on a grid that is Second Life's (`second_life`) or not.
 fn mark_on(second_life: bool, id: &Uuid, legacy: &str) -> Option<Mark> {
-    if is_staff(id) {
+    if crate::vulpex::staff::is_staff(id) {
+        Some(Mark::Vulpex)
+    } else if is_staff(id) {
         Some(Mark::Aurora)
     } else if (second_life && super::mutes::is_linden(legacy)) || crate::demo::staff::is_linden(id) {
         Some(Mark::Linden)

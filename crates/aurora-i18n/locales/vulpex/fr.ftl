@@ -549,3 +549,7 @@ vulpex-window-title-named = { "Vulpex Viewer " }{ $version }{ " - " }{ $t }
 
 # The northern lights' brand preset (crates/aurora-viewer/src/ui/weather_window.rs)
 vulpex-weather-northern-lights-colours-choice-tip = Toute verte, verte sous du violet, sous du rouge comme lors d’un fort orage magnétique, ou le cuivre sous l’abricot de Vulpex
+
+# The Vulpex team's staff mark (crates/aurora-viewer/src/vulpex/staff.rs)
+vulpex-nameplate-staff = Vulpex Team
+vulpex-nameplate-staff-tooltip = Membre de l'équipe de Vulpex Viewer
