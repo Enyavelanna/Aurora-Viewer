@@ -43,7 +43,7 @@ impl Look {
     pub fn label(&self) -> &'static str {
         match self.mark {
             Mark::Aurora => aurora_i18n::tr!("nameplate-aurora-staff"),
-            Mark::Vulpex => aurora_i18n::tr!("nameplate-vulpex-staff"),
+            Mark::Vulpex => aurora_i18n::tr!("vulpex-nameplate-staff"),
             Mark::Linden => aurora_i18n::tr!("nameplate-linden-lab"),
         }
     }
@@ -52,7 +52,7 @@ impl Look {
     pub fn tooltip(&self) -> &'static str {
         match self.mark {
             Mark::Aurora => aurora_i18n::tr!("nameplate-aurora-staff-tooltip"),
-            Mark::Vulpex => aurora_i18n::tr!("nameplate-vulpex-staff-tooltip"),
+            Mark::Vulpex => aurora_i18n::tr!("vulpex-nameplate-staff-tooltip"),
             Mark::Linden => aurora_i18n::tr!("nameplate-linden-lab-tooltip"),
         }
     }

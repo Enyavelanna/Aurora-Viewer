@@ -545,5 +545,5 @@ vulpex-window-title = { "Vulpex Viewer " }{ $version }
 vulpex-window-title-named = { "Vulpex Viewer " }{ $version }{ " - " }{ $t }
 
 # The Vulpex team's staff mark (crates/aurora-viewer/src/vulpex/staff.rs)
-nameplate-vulpex-staff = Vulpex Team
-nameplate-vulpex-staff-tooltip = A member of the Vulpex Viewer team
+vulpex-nameplate-staff = Vulpex Team
+vulpex-nameplate-staff-tooltip = A member of the Vulpex Viewer team
