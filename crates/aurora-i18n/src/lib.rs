@@ -699,6 +699,11 @@ macro_rules! tr_in {
     }};
 }
 
+// Vulpex: the renaming build.rs applies to the catalogues, for its tests.
+#[cfg(test)]
+#[path = "../vulpex_rebrand.rs"]
+mod vulpex_rebrand;
+
 #[cfg(test)]
 mod tests {
     use super::*;

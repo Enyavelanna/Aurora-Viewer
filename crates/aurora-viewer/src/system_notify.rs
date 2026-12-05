@@ -338,7 +338,7 @@ mod freedesktop {
     const DEST: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
     /// The application name the server groups the notices by.
-    const APP_NAME: &str = "Aurora Viewer";
+    const APP_NAME: &str = vulpex_brand::NAME;
     /// The desktop entry's id (`aurora-viewer.desktop`), from which a server
     /// takes the name and icon it shows and its per-application rules.
     const DESKTOP_ENTRY: &str = "aurora-viewer";

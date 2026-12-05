@@ -496,8 +496,9 @@ mod xdg {
             exec = exec.replace(" -url %u", &format!(" {PACKAGED_ARG} -url %u"));
         }
         format!(
-            "[Desktop Entry]\nType=Application\nName=Aurora Viewer\nComment=Opens Second Life and Hypergrid links\n\
-             Exec={exec}\nIcon=aurora-viewer\nTerminal=false\nNoDisplay=true\nMimeType={mimes}\n"
+            "[Desktop Entry]\nType=Application\nName={}\nComment=Opens Second Life and Hypergrid links\n\
+             Exec={exec}\nIcon=aurora-viewer\nTerminal=false\nNoDisplay=true\nMimeType={mimes}\n",
+            vulpex_brand::NAME
         )
     }
 
