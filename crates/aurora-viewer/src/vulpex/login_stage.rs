@@ -177,16 +177,16 @@ fn ease_out(x: f32) -> f32 {
 }
 
 /// The slanted slab, `color` solid from its left edge (`left`) to `solid`
-/// units in, then fading out to its right edge (`right.0` along the top,
-/// `right.1` along the bottom, both from `left`).
-fn slab(painter: &egui::Painter, left: f32, top: f32, bottom: f32, solid: f32, right: (f32, f32), color: Color32) {
+/// units in, then fading out to its right edge `right` (each `.0` along the
+/// top, `.1` along the bottom, both from `left`).
+fn slab(painter: &egui::Painter, left: f32, top: f32, bottom: f32, solid: (f32, f32), right: (f32, f32), color: Color32) {
     let mut mesh = egui::Mesh::default();
     let clear = Color32::TRANSPARENT;
     mesh.colored_vertex(egui::pos2(left, top), color);
-    mesh.colored_vertex(egui::pos2(left + solid, top), color);
+    mesh.colored_vertex(egui::pos2(left + solid.0, top), color);
     mesh.colored_vertex(egui::pos2(left + right.0, top), clear);
     mesh.colored_vertex(egui::pos2(left + right.1, bottom), clear);
-    mesh.colored_vertex(egui::pos2(left + solid, bottom), color);
+    mesh.colored_vertex(egui::pos2(left + solid.1, bottom), color);
     mesh.colored_vertex(egui::pos2(left, bottom), color);
     // the solid part, then the fading part
     mesh.add_triangle(0, 1, 4);
@@ -350,11 +350,9 @@ fn host(
             let painter = ui.painter().clone();
             painter.rect_filled(full, 0.0, c.dark);
 
-            // the portrait of the account
-            let picture = Rect::from_min_max(
-                egui::pos2(full.min.x + w * 0.27, full.min.y),
-                egui::pos2(full.min.x + w * 0.70, bottom_line),
-            );
+            // the picture of the account, over the whole left of the stage
+            // up to the controls (the slab lies over its left part)
+            let picture = Rect::from_min_max(egui::pos2(full.min.x, full.min.y), egui::pos2(full.min.x + w * 0.70, bottom_line));
             match &portrait {
                 Some(texture) => {
                     let uv = cover_uv(texture.size_vec2(), picture);
@@ -366,12 +364,13 @@ fn host(
                         widgets::PICTURE_TINT.gamma_multiply(0.35 + 0.65 * entrance),
                     );
                     let edge = w * 0.05;
+                    // darker under the top line, so the name of the viewer reads
                     fade(
                         &painter,
-                        Rect::from_min_max(picture.min, egui::pos2(picture.min.x + edge, picture.max.y)),
-                        c.dark.gamma_multiply(170.0 / 255.0),
+                        Rect::from_min_max(picture.min, egui::pos2(picture.max.x, picture.min.y + h * 0.16)),
+                        c.dark.gamma_multiply(200.0 / 255.0),
                         Color32::TRANSPARENT,
-                        true,
+                        false,
                     );
                     fade(
                         &painter,
@@ -416,8 +415,9 @@ fn host(
                 full.min.x + shift,
                 slab_top,
                 slab_bottom,
-                w * 0.18,
-                (w * 0.50, w * (0.50 - 0.16 * along)),
+                // a short fade, slanted like the slab's edge used to be
+                (w * 0.24, w * (0.24 - 0.08 * along)),
+                (w * 0.33, w * (0.33 - 0.08 * along)),
                 c.slab.gamma_multiply(entrance.max(0.0)),
             );
             // darker towards its bottom left corner, under the name
@@ -447,10 +447,7 @@ fn host(
             );
             let line_y = full.min.y + 68.0 * u;
             painter.line_segment(
-                [
-                    egui::pos2(full.min.x + margin, line_y),
-                    egui::pos2(picture.min.x + w * 0.05, line_y),
-                ],
+                [egui::pos2(full.min.x + margin, line_y), egui::pos2(full.min.x + w * 0.32, line_y)],
                 rule,
             );
             painter.line_segment(
