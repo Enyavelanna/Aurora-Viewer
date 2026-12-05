@@ -795,6 +795,9 @@ pub struct Settings {
     pub second_camera_framing: crate::camera::second::Framing,
     /// Fixed adjustment added to each automatic grounding estimate (metres).
     pub auto_hover_offset: f32,
+    /// Seconds our avatar takes to glide between its standing and crouching
+    /// heights (Hover Height › Crouching; 0 jumps). Aurora's own.
+    pub crouch_hover_glide: f32,
     /// None keeps the former shared hover options until the first login.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) hover_height_accounts: Option<std::collections::HashMap<uuid::Uuid, hover_height::Preferences>>,
@@ -992,6 +995,12 @@ pub struct Settings {
     pub windows_stop_left: bool,
     pub windows_stop_right: bool,
     pub windows_stop_bottom: bool,
+    /// Which buttons the windows' title bars show, for every window and for
+    /// one kind of window (Preferences › Layout › Window title bars, and the
+    /// title bar's right-click menu; `ui::widgets::title_buttons`). Empty:
+    /// every button shown, as in Firestorm, whose FSHideHelpButtons (off)
+    /// hides the help button alone. The close cross is never hidden.
+    pub title_buttons: crate::ui::widgets::title_buttons::TitleButtons,
     /// Performance opens with the session (Preferences › General, off):
     /// the user's choice only, not the window's state at exit. Off, the
     /// frame rate of the bars opens it.
@@ -1203,6 +1212,17 @@ pub struct Settings {
     /// Preferences > Chat). An Aurora option; the Legacy Viewer always groups
     /// emotes.
     pub group_emotes: bool,
+    /// The username beside the sender's display name on the message lines
+    /// of the nearby chat and every conversation, in every chat style
+    /// (Preferences › Chat), and in the other names chat paints
+    /// (`World::chat_name`). Off, they show the display name alone;
+    /// the name tags and a conversation's top bar keep it, as Avatars ›
+    /// Names says. An Aurora option, off by default (the human's decision of
+    /// 2026-12-03: shorter headers): Firestorm has no such switch, its chat
+    /// header follows the name tags' NameTagShowUsernames alone, on by
+    /// default (FSChatHistoryHeader, fschathistory.cpp). A settings file
+    /// without the key takes the default, so an update hides them too.
+    pub chat_show_usernames: bool,
     /// With it, the system lines of the conversations (calls, automatic
     /// replies) too (off, the human's choice of 2026-10-24).
     pub compact_im_system_lines: bool,
@@ -2781,6 +2801,7 @@ impl Default for Settings {
             auto_hover_height: false,
             second_camera_framing: Default::default(),
             auto_hover_offset: 0.0,
+            crouch_hover_glide: crate::world::hover_height::DEFAULT_CROUCH_GLIDE,
             hover_height_accounts: None,
             hover_height_account: None,
             contacts: Default::default(),
@@ -2854,6 +2875,7 @@ impl Default for Settings {
             windows_stop_left: false,
             windows_stop_right: false,
             windows_stop_bottom: false,
+            title_buttons: Default::default(),
             // First launch (no settings file): the radar (People on its
             // first tab, top left), the mini-map (top right) and
             // Conversations (bottom right) are open, as asked by the human;
@@ -2949,6 +2971,7 @@ impl Default for Settings {
             script_errors_channel: 1,
             compact_automated_chat: false,
             group_emotes: false,
+            chat_show_usernames: false,
             compact_im_system_lines: false,
             blocked_chat: BlockedChat::Hidden,
             mark_unnamed_objects: false,
