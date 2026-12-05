@@ -14,14 +14,21 @@
 //! saying how far the other one is. Avatars past the band are drawn hollow,
 //! with their height difference.
 //!
+//! It reads like a radar: a round disc centred on you and turned so that
+//! your look direction points up, a compass bezel (ticks, N E S W), faint
+//! range rings and a crosshair. Only the sim you are on is drawn: its grid,
+//! its blocks and the avatars in it; an avatar of that sim past the edge of
+//! the disc (the map zoomed in) is a pin on the bezel at its bearing, with
+//! its distance. The wheel zooms as on the classic map.
+//!
 //! Vulpex only: Firestorm has no such map. It draws what the viewer already
 //! knows and writes nothing anywhere. Aurora's `ui::minimap::MiniMap::draw`
-//! calls in through short hooks (`active`, `Cache::under`, `contact`, `me`,
-//! `Cache::over`).
+//! calls in through short hooks (`active`, `Cache::under`, `contact`,
+//! `Cache::pin`, `me`, `Cache::over`).
 use super::tactical::Settings;
 use crate::{ui::minimap::View, world::World};
 use aurora_i18n::tr;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -80,6 +87,49 @@ const APRICOT: Color32 = Color32::from_rgb(255, 209, 168);
 const CHALK: Color32 = Color32::from_rgb(250, 245, 239);
 const PLATE: Color32 = Color32::from_rgba_premultiplied(20, 22, 25, 220);
 const OUTLINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 200);
+const BEZEL: Color32 = Color32::from_rgb(10, 11, 13);
+const RANGE: Color32 = Color32::from_rgba_premultiplied(60, 35, 21, 60);
+
+/// The width of the compass bezel around the radar disc, in points.
+const BEZEL_W: f32 = 14.0;
+
+/// The radius of the radar disc in `rect`.
+pub(crate) fn radar_radius(rect: Rect) -> f32 {
+    (rect.width().min(rect.height()) * 0.5 - BEZEL_W).max(10.0)
+}
+
+/// The south-west corner and the size of the sim you are on, in global
+/// metres.
+pub(crate) fn main_bounds(world: &World) -> Option<[f64; 4]> {
+    let h = world.main_region?;
+    let (ox, oy) = aurora_net::handle_to_origin(h);
+    let (w, d) = world
+        .regions
+        .get(&h)
+        .map_or((256, 256), |r| (r.heightmap.size_x.max(256), r.heightmap.size_y.max(256)));
+    Some([ox as f64, oy as f64, w as f64, d as f64])
+}
+
+/// Whether `g` (global metres) lies in the sim of `bounds` (`main_bounds`);
+/// with no sim known yet, everything does.
+pub(crate) fn in_sim(bounds: Option<[f64; 4]>, g: (f64, f64)) -> bool {
+    bounds.is_none_or(|[x, y, w, d]| g.0 >= x && g.0 < x + w && g.1 >= y && g.1 < y + d)
+}
+
+/// The direction from the disc's `center` towards `at`, when `at` lies past
+/// `radius`: where its pin goes on the bezel.
+pub(crate) fn ring_direction(center: Pos2, radius: f32, at: Pos2) -> Option<Vec2> {
+    let d = at - center;
+    (d.length() > radius && d.length() > 1e-3).then(|| d.normalized())
+}
+
+/// An avatar of your sim past the edge of the disc.
+#[derive(Clone, Debug)]
+pub(crate) struct Pin {
+    dir: Vec2,
+    color: Color32,
+    distance: f32,
+}
 
 /// Whether the mini-map takes the tactical look this frame.
 pub(crate) fn active(cfg: &Settings) -> bool {
@@ -248,9 +298,17 @@ pub(crate) struct Cache {
     center: (f64, f64),
     half_m: f64,
     z: f32,
+    /// This frame's pins, drawn on the bezel by `over`.
+    pins: Vec<Pin>,
 }
 
 impl Cache {
+    /// An avatar of your sim past the edge of the disc: a pin on the bezel
+    /// at its bearing, `distance` metres away.
+    pub(crate) fn pin(&mut self, dir: Vec2, color: Color32, distance: f32) {
+        self.pins.push(Pin { dir, color, distance });
+    }
+
     fn refresh(&mut self, world: &World, center: (f64, f64), half_m: f64, z: f32, band: f32, now: Instant) {
         let stale = self.built.is_none_or(|t| now.duration_since(t) >= REFRESH)
             || (self.center.0 - center.0).hypot(self.center.1 - center.1) > RECENTER_M
@@ -270,8 +328,10 @@ impl Cache {
     /// Under the avatars: the ground, the grid, the blocks of your level and
     /// the danger zones.
     pub(crate) fn under(&mut self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &mut Settings, now: Instant) {
+        self.pins.clear();
         painter.rect_filled(rect, 0.0, GROUND);
         grid(painter, view, rect, world);
+        range_rings(painter, view, rect);
         let z = world.agent.position.z;
         let band = band(cfg);
         let half_m = (rect.width().hypot(rect.height()) * 0.5 / view.ppm.max(1e-3)) as f64;
@@ -307,9 +367,25 @@ impl Cache {
         }
     }
 
-    /// Over everything: the frame's corners, the scale, your cell and the
-    /// markers of the other levels.
+    /// Over everything: the bezel round the disc and its pins, the frame's
+    /// corners, the scale, your cell and the markers of the other levels.
     pub(crate) fn over(&self, painter: &egui::Painter, view: &View, rect: Rect, world: &World, cfg: &Settings) {
+        bezel(painter, view, rect);
+        range_chip(painter, rect, view.ppm);
+        let (c, radius) = (view.center, radar_radius(rect));
+        let font = FontId::proportional(9.0);
+        for pin in &self.pins {
+            let n = vec2(-pin.dir.y, pin.dir.x);
+            let tip = c + pin.dir * (radius + 9.0);
+            let base = c + pin.dir * (radius - 1.0);
+            let tri = vec![tip, base + n * 5.0, base - n * 5.0];
+            painter.add(Shape::convex_polygon(tri, pin.color, Stroke::new(1.0, OUTLINE)));
+            let text = tr!("tactical-map-meters", value = format!("{:.0}", pin.distance));
+            let at = c + pin.dir * (radius - 11.0);
+            painter.text(at + vec2(1.0, 1.0), Align2::CENTER_CENTER, &text, font.clone(), OUTLINE);
+            painter.text(at, Align2::CENTER_CENTER, &text, font.clone(), pin.color);
+        }
+
         let corner = 16.0_f32.min(rect.width() * 0.15);
         let stroke = Stroke::new(3.0, COPPER);
         let r = rect.shrink(1.5);
@@ -324,7 +400,6 @@ impl Cache {
                 stroke,
             ));
         }
-        scale_bar(painter, rect, view.ppm);
 
         let me = world.agent.position;
         let size_y = world
@@ -367,6 +442,10 @@ fn gather(world: &World, center: (f64, f64), reach: f64, z: f32, vertical: f32) 
         return blocks;
     };
     for (_, o) in world.objects.iter() {
+        // the sim you are on only
+        if Some(o.key.region) != world.main_region {
+            continue;
+        }
         if o.pcode != aurora_prim::params::LL_PCODE_VOLUME || o.update_flags & (FLAGS_PHANTOM | FLAGS_TEMPORARY_ON_REZ) != 0 {
             continue;
         }
@@ -416,7 +495,87 @@ fn gather(world: &World, center: (f64, f64), reach: f64, z: f32, vertical: f32) 
     blocks
 }
 
-/// The lettered grid of every region in view, and the cell names when the
+/// The direction on screen of the bearing `angle` (radians from the east,
+/// counter-clockwise), however the map is turned.
+fn screen_dir(view: &View, angle: f32) -> Vec2 {
+    let (x, y) = view.cam;
+    let d = view.to_screen(x + angle.cos() as f64, y + angle.sin() as f64) - view.to_screen(x, y);
+    if d.length() > 1e-6 { d.normalized() } else { vec2(0.0, -1.0) }
+}
+
+/// The radar's faint copper range rings, at a third and two thirds of the
+/// disc, with their distance, and its crosshair.
+fn range_rings(painter: &egui::Painter, view: &View, rect: Rect) {
+    let (c, radius) = (view.center, radar_radius(rect));
+    let stroke = Stroke::new(1.0, RANGE);
+    painter.line_segment([c - vec2(radius, 0.0), c + vec2(radius, 0.0)], stroke);
+    painter.line_segment([c - vec2(0.0, radius), c + vec2(0.0, radius)], stroke);
+    let font = FontId::proportional(9.0);
+    for k in [1.0, 2.0] {
+        let r = radius * k / 3.0;
+        painter.circle_stroke(c, r, stroke);
+        let metres = r / view.ppm.max(1e-3);
+        let text = tr!("tactical-map-meters", value = format!("{metres:.0}"));
+        painter.text(
+            c + vec2(3.0, -r - 1.0),
+            Align2::LEFT_BOTTOM,
+            text,
+            font.clone(),
+            COPPER.gamma_multiply(0.7),
+        );
+    }
+}
+
+/// Everything past the disc hidden under the bezel, and the compass on it:
+/// a tick every 10°, a longer one every 45°, N E S W turned with the map.
+fn bezel(painter: &egui::Painter, view: &View, rect: Rect) {
+    let (c, radius) = (view.center, radar_radius(rect));
+    let outer = rect.width().hypot(rect.height()) + 4.0;
+    let steps = 96;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=steps {
+        let a = i as f32 / steps as f32 * std::f32::consts::TAU;
+        let u = vec2(a.cos(), a.sin());
+        mesh.colored_vertex(c + u * radius, BEZEL);
+        mesh.colored_vertex(c + u * outer, BEZEL);
+    }
+    for i in 0..steps as u32 {
+        let k = i * 2;
+        mesh.add_triangle(k, k + 1, k + 3);
+        mesh.add_triangle(k, k + 3, k + 2);
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.circle_stroke(c, radius, Stroke::new(1.5, COPPER));
+    painter.circle_stroke(c, radius + BEZEL_W - 2.0, Stroke::new(1.0, COPPER.gamma_multiply(0.35)));
+    for deg in (0..360).step_by(10) {
+        let u = screen_dir(view, (deg as f32).to_radians());
+        let long = deg % 45 == 0;
+        let len = if long { 7.0 } else { 3.5 };
+        let stroke = Stroke::new(if long { 1.5 } else { 1.0 }, CHALK.gamma_multiply(if long { 0.8 } else { 0.4 }));
+        painter.line_segment([c + u * (radius + 1.0), c + u * (radius + 1.0 + len)], stroke);
+    }
+    let font = FontId::proportional(10.0);
+    for (key, deg) in [
+        ("map-dir-e", 0.0f32),
+        ("map-dir-n", 90.0),
+        ("map-dir-w", 180.0),
+        ("map-dir-s", 270.0),
+    ] {
+        let u = screen_dir(view, deg.to_radians());
+        let color = if key == "map-dir-n" { APRICOT } else { CHALK };
+        let label = match key {
+            "map-dir-e" => tr!("map-dir-e"),
+            "map-dir-n" => tr!("map-dir-n"),
+            "map-dir-w" => tr!("map-dir-w"),
+            _ => tr!("map-dir-s"),
+        };
+        let at = c + u * (radius + BEZEL_W * 0.5);
+        painter.circle_filled(at, 6.5, BEZEL);
+        painter.text(at, Align2::CENTER_CENTER, label, font.clone(), color);
+    }
+}
+
+/// The lettered grid of the sim you are on, and the cell names when the
 /// cells are big enough to hold them.
 fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
     let px = (CELL as f32) * view.ppm;
@@ -425,7 +584,7 @@ fn grid(painter: &egui::Painter, view: &View, rect: Rect, world: &World) {
     }
     let stroke = Stroke::new(1.0, GRID);
     let font = FontId::proportional(10.0);
-    for r in world.regions.values() {
+    for r in world.regions.values().filter(|r| Some(r.handle) == world.main_region) {
         let (ox, oy) = aurora_net::handle_to_origin(r.handle);
         let (w, h) = (r.heightmap.size_x.max(256) as f64, r.heightmap.size_y.max(256) as f64);
         let (ox, oy) = (ox as f64, oy as f64);
@@ -489,24 +648,17 @@ fn danger_zone(painter: &egui::Painter, c: Pos2, r: f32, fade: f32) {
     painter.extend(Shape::dashed_line(&ring, Stroke::new(1.2, HOSTILE.gamma_multiply(fade)), 4.0, 3.0));
 }
 
-/// The scale at the bottom right: a round length 40 to 120 points long.
-fn scale_bar(painter: &egui::Painter, rect: Rect, ppm: f32) {
-    let Some(metres) = [5.0f32, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0]
-        .into_iter()
-        .find(|m| m * ppm >= 40.0)
-        .filter(|m| m * ppm <= 140.0)
-    else {
-        return;
-    };
-    let len = metres * ppm;
-    let right = rect.right() - 12.0;
-    let y = rect.bottom() - 10.0;
-    painter.line_segment([pos2(right - len, y), pos2(right, y)], Stroke::new(2.0, CHALK));
-    for x in [right - len, right] {
-        painter.line_segment([pos2(x, y - 3.0), pos2(x, y + 3.0)], Stroke::new(2.0, CHALK));
-    }
+/// The radar's range, from you to the edge of the disc, in the bottom
+/// right corner (the range rings carry the rest of the scale).
+fn range_chip(painter: &egui::Painter, rect: Rect, ppm: f32) {
+    let metres = radar_radius(rect) / ppm.max(1e-3);
     let text = tr!("tactical-map-meters", value = format!("{metres:.0}"));
-    crate::ui::minimap::text_shadow(painter, pos2(right - len * 0.5, y - 4.0), Align2::CENTER_BOTTOM, &text, 10.0, CHALK);
+    let font = FontId::proportional(11.0);
+    let galley = painter.layout_no_wrap(text.to_string(), font, COPPER);
+    let size = galley.size() + vec2(10.0, 4.0);
+    let at = rect.right_bottom() - size - vec2(6.0, 6.0);
+    painter.rect_filled(Rect::from_min_size(at, size), 0.0, PLATE);
+    painter.galley(at + vec2(5.0, 2.0), galley, COPPER);
 }
 
 /// A label on a dark plate, its top left at `at`.
@@ -683,6 +835,47 @@ mod tests {
         assert_eq!(danger[0].position[0], 36.0);
         prune_danger(&mut danger, now + Duration::from_secs_f32(DANGER_SECONDS + 1.0));
         assert!(danger.is_empty());
+    }
+
+    #[test]
+    fn only_the_current_sim_counts() {
+        let sim = Some([256_000.0, 512_000.0, 256.0, 256.0]);
+        assert!(in_sim(sim, (256_000.0, 512_000.0)));
+        assert!(in_sim(sim, (256_255.9, 512_255.9)));
+        // the neighbour to the east, and the one to the south
+        assert!(!in_sim(sim, (256_256.0, 512_100.0)));
+        assert!(!in_sim(sim, (256_100.0, 511_999.0)));
+        // no sim known yet: nothing is left out
+        assert!(in_sim(None, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn pins_go_on_the_ring_towards_the_avatar() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 160.0));
+        let r = radar_radius(rect);
+        assert_eq!(r, 80.0 - BEZEL_W);
+        let c = rect.center();
+        // inside the disc: drawn as a contact, no pin
+        assert!(ring_direction(c, r, c + vec2(r - 1.0, 0.0)).is_none());
+        // past it, to the north-east of the screen: a pin that way
+        let dir = ring_direction(c, r, c + vec2(300.0, -300.0)).expect("a pin");
+        assert!((dir.length() - 1.0).abs() < 1e-5);
+        assert!(dir.x > 0.0 && dir.y < 0.0 && (dir.x + dir.y).abs() < 1e-5);
+        // a tiny map keeps a disc
+        assert_eq!(radar_radius(Rect::from_min_size(Pos2::ZERO, vec2(20.0, 20.0))), 10.0);
+    }
+
+    #[test]
+    fn the_radar_turns_with_the_look_direction() {
+        // looking north (rot 0): north is up; looking east: north is left
+        let north_up = View::new(pos2(100.0, 100.0), (0.0, 0.0), 1.0, 0.0);
+        let n = screen_dir(&north_up, std::f32::consts::FRAC_PI_2);
+        assert!(n.y < -0.99, "{n:?}");
+        let east_up = View::new(pos2(100.0, 100.0), (0.0, 0.0), 1.0, std::f32::consts::FRAC_PI_2);
+        let e = screen_dir(&east_up, 0.0);
+        assert!(e.y < -0.99, "{e:?}");
+        let n = screen_dir(&east_up, std::f32::consts::FRAC_PI_2);
+        assert!(n.x < -0.99, "{n:?}");
     }
 
     #[test]

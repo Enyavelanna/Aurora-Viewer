@@ -2573,9 +2573,11 @@ opponent-record rules; `combat/journal.rs` keeps the full session in memory and 
 log on a background writer. `combat/tactical.rs` keeps the saved mini-map tool settings apart from the live
 `tactical::Session` (pings in flight and their queues, cooldowns and replay guards, marker set transfers, undo
 history, drawing and editing gestures), which one `reset` ends at logout and which never reaches the settings file.
-`combat/tactical_map.rs` is the mini-map's tactical look in Combat mode (no terrain: the outlines of the blocks at
-your level, a lettered grid per region, tagged contacts, danger zones where deaths happened); `ui/minimap.rs` calls
-it through short hooks (`active`, `Cache::under` and `over`, `contact`, `me`).
+`combat/tactical_map.rs` is the mini-map's tactical look in Combat mode, drawn as a radar centred on you with your
+look direction up (no terrain: the outlines of the blocks at your level, the lettered grid of the current sim,
+tagged contacts, danger zones where deaths happened, range rings, a compass bezel with pins for the avatars of the
+current sim past the disc); `ui/minimap.rs` calls it through short hooks (`active`, `Cache::under`, `pin` and
+`over`, `main_bounds`, `in_sim`, `ring_direction`, `contact`, `me`).
 `vulpex/map_export.rs` saves the annotated map: the save dialog first, then
 copies of what the picture needs (`ui/minimap.rs` `ExportInputs`: the terrain, the objects already picked and
 coloured, the parcel overlays) go to a worker that rasterises, renders the markers (`combat/export.rs`) and writes
