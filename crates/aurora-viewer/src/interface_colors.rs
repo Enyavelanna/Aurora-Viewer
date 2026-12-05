@@ -20,8 +20,9 @@
 //! Readability: the colours are moved in lightness, never refused, until
 //! text and muted text read 4.5:1 against the panel (WCAG AA), the dim
 //! text and the accent 3:1 (non-text); the page says when it happened.
-//! `on_accent` is the skin's (white) while it reads at least as well on
-//! the new accent as on the skin's own, else the skin's navy.
+//! `on_accent` is the skin's while it reads at least as well on the new
+//! accent as on the skin's own, else its opposite: the skin's navy behind
+//! a light one, its text behind a dark one.
 //!
 //! The state colours (danger, success, warn, amber, rose) and the links'
 //! teal keep their hue but move in lightness, like the text, to read 4.5:1
@@ -216,14 +217,26 @@ pub fn derive(skin: Palette, colors: &InterfaceColors) -> (Palette, Adjusted) {
 }
 
 /// Text on the accent: the skin's while it reads at least as well as on
-/// the skin's own accent (up to 4.5:1), else the better of it and navy.
+/// the skin's own accent (up to 4.5:1), else the better of it and its
+/// opposite: navy behind a light `on_accent`; behind a dark one (Vulpex
+/// writes Graphite on its Copper accent) the text (`ink`), else white,
+/// else black: a tinted text falls short on a saturated blue, and on a mid
+/// blue only black reaches 4.5:1 (one of white and black always does).
 fn on_accent(skin: &Palette, accent: Color32) -> Color32 {
     let need = TEXT.min(contrast(skin.on_accent, skin.violet));
-    let light = contrast(skin.on_accent, accent);
-    if light >= need || light >= contrast(skin.navy, accent) {
+    let own = contrast(skin.on_accent, accent);
+    let other = if luminance(skin.on_accent) > luminance(skin.navy) {
+        skin.navy
+    } else {
+        [skin.ink, Color32::WHITE, Color32::BLACK]
+            .into_iter()
+            .find(|c| contrast(*c, accent) >= need)
+            .unwrap_or(Color32::WHITE)
+    };
+    if own >= need || own >= contrast(other, accent) {
         skin.on_accent
     } else {
-        skin.navy
+        other
     }
 }
 

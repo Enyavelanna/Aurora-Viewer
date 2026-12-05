@@ -287,7 +287,7 @@ combat-editor-import-set = Import a set…
 combat-editor-file-saved = Saved: { $name }
 combat-editor-file-failed = The file could not be saved.
 combat-editor-file-imported = Imported: { $name }
-combat-editor-file-unreadable = This file is not a marker set Aurora can read.
+combat-editor-file-unreadable = This file is not a marker set Vulpex can read.
 combat-page-feedback = Feedback
 combat-journal-title = Combat log
 combat-page-rewards = Awards
@@ -536,6 +536,9 @@ vulpex-login-version = Vulpex Viewer v{ $value0 }
 vulpex-login-enter-key = Enter
 vulpex-login-keys-hint = to log in   ·   ← →  another account
 vulpex-login-keys-hint-add = to add an account
+vulpex-login-background = Background picture
+vulpex-login-background-choose = Choose a picture…
+vulpex-login-background-reset = Use the profile picture
 
 # The window title (crates/aurora-viewer/src/cli.rs)
 vulpex-window-title = { "Vulpex Viewer " }{ $version }

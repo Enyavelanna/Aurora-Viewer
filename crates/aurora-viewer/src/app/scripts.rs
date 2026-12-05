@@ -946,7 +946,7 @@ impl App {
             scripts: self.script_editors.synced().collect(),
             compiled,
             hello: aurora_editor_sync::Hello {
-                viewer_name: "Aurora Viewer".into(),
+                viewer_name: vulpex_brand::NAME.into(),
                 viewer_version: aurora_version::version().to_owned(),
                 agent_id: self.world.agent_id,
                 agent_name,

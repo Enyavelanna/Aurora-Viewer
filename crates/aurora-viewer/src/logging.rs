@@ -615,7 +615,8 @@ pub fn init() {
         drain(DRAIN_WAIT);
     }));
     log::info!(
-        "Aurora Viewer {} starting ({} {}, {} allocator), log: {}",
+        "{} {} starting ({} {}, {} allocator), log: {}",
+        vulpex_brand::NAME,
         aurora_version::version(),
         std::env::consts::OS,
         std::env::consts::ARCH,

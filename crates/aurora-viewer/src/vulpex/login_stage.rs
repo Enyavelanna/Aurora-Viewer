@@ -67,6 +67,35 @@ pub(super) fn show(
     Some(host(&ctx, p, icons, settings, form, info, progress, stage, enter))
 }
 
+/// The account's background picture: a button left of the login screen's
+/// Accessibility and Preferences buttons (`chrome.rs`, same row and size),
+/// with a menu to choose a picture or go back to the portrait.
+fn background_button(ctx: &Context, p: &Palette, backdrop: &mut crate::vulpex::login_backdrop::State, key: (String, String)) {
+    egui::Area::new(Id::unique("vulpex_login_background"))
+        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-101.0, 20.0))
+        .show(ctx, |ui| {
+            let button = widgets::action_button_if(
+                ui,
+                p,
+                "photo-filled",
+                "",
+                widgets::ActionKind::Flat,
+                Vec2::splat(30.0),
+                !backdrop.choosing(),
+            )
+            .on_hover_text(aurora_i18n::tr!("vulpex-login-background"));
+            let custom = backdrop.has_picture(&key);
+            crate::ui::menu::dropdown(&button, p, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                if crate::ui::menu::item(ui, p, "photo-filled", aurora_i18n::tr!("vulpex-login-background-choose")) {
+                    backdrop.choose(ctx, key.clone(), aurora_i18n::tr!("vulpex-login-background").to_string());
+                }
+                if custom && crate::ui::menu::item(ui, p, "restore", aurora_i18n::tr!("vulpex-login-background-reset")) {
+                    backdrop.reset(&key);
+                }
+            });
+        });
+}
+
 fn enter_pressed(ctx: &Context, grids_open: bool, form: &LoginForm) -> bool {
     !grids_open
         && !form.signup_open
@@ -138,6 +167,89 @@ fn fade(painter: &egui::Painter, rect: Rect, from: Color32, to: Color32, across:
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// How long a newly shown account takes to slide in.
+const ENTRANCE_SECONDS: f32 = 0.7;
+
+/// 0 to 1, fast then gently (cubic ease-out).
+fn ease_out(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    1.0 - (1.0 - x).powi(3)
+}
+
+/// The slanted slab, `color` solid from its left edge (`left`) to `solid`
+/// units in, then fading out to its right edge `right` (each `.0` along the
+/// top, `.1` along the bottom, both from `left`).
+fn slab(painter: &egui::Painter, left: f32, top: f32, bottom: f32, solid: (f32, f32), right: (f32, f32), color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let clear = Color32::TRANSPARENT;
+    mesh.colored_vertex(egui::pos2(left, top), color);
+    mesh.colored_vertex(egui::pos2(left + solid.0, top), color);
+    mesh.colored_vertex(egui::pos2(left + right.0, top), clear);
+    mesh.colored_vertex(egui::pos2(left + right.1, bottom), clear);
+    mesh.colored_vertex(egui::pos2(left + solid.1, bottom), color);
+    mesh.colored_vertex(egui::pos2(left, bottom), color);
+    // the solid part, then the fading part
+    mesh.add_triangle(0, 1, 4);
+    mesh.add_triangle(0, 4, 5);
+    mesh.add_triangle(1, 2, 3);
+    mesh.add_triangle(1, 3, 4);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// `color` in the bottom left corner of `rect`, clear at its other corners.
+fn corner_shade(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let clear = Color32::TRANSPARENT;
+    mesh.colored_vertex(rect.left_top(), clear);
+    mesh.colored_vertex(rect.right_top(), clear);
+    mesh.colored_vertex(rect.right_bottom(), clear);
+    mesh.colored_vertex(rect.left_bottom(), color);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The part of `uv` shown at `t` seconds: a slow zoom of up to 5 % and a
+/// pan inside it, never past its edges; `uv` itself at 0.
+fn drift(uv: Rect, t: f32) -> Rect {
+    use std::f32::consts::TAU;
+    let zoom = 1.0 + 0.05 * (0.5 - 0.5 * (t * TAU / 28.0).cos());
+    let size = uv.size() / zoom;
+    let slack = uv.size() - size;
+    let fx = 0.5 - 0.5 * (t * TAU / 34.0).cos();
+    let fy = 0.5 - 0.5 * (t * TAU / 41.0).cos();
+    Rect::from_min_size(uv.min + egui::vec2(slack.x * fx, slack.y * fy), size)
+}
+
+/// A number in 0..1 that stays the same for `i`.
+fn hash(i: u32) -> f32 {
+    let mut x = i.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.0
+}
+
+/// How many embers rise at once.
+const EMBERS: u32 = 42;
+
+/// Small sparks of the brand's colours rising slowly from the bottom line,
+/// swaying, brightest halfway up.
+fn embers(painter: &egui::Painter, full: Rect, bottom_line: f32, u: f32, t: f32, colors: [Color32; 2]) {
+    let rise = (bottom_line - full.min.y) * 0.85;
+    for i in 0..EMBERS {
+        let speed = 0.025 + hash(i * 5) * 0.045;
+        let life = (t * speed + hash(i * 5 + 1)).fract();
+        let x = full.min.x + hash(i * 5 + 2) * full.width() + (t * 0.4 + i as f32).sin() * 18.0 * u;
+        let y = bottom_line - life * rise;
+        let size = (1.2 + hash(i * 5 + 3) * 2.4) * u;
+        let glow = (life * std::f32::consts::PI).sin() * (0.25 + 0.45 * hash(i * 5 + 4));
+        let color = colors[(i % 3 == 0) as usize];
+        painter.circle_filled(egui::pos2(x, y), size * 2.6, color.gamma_multiply(glow * 0.18));
+        painter.circle_filled(egui::pos2(x, y), size, color.gamma_multiply(glow));
+    }
+}
+
 /// A small label in capitals, letter-spaced.
 fn spaced(label: &str) -> String {
     label.to_uppercase().chars().map(String::from).collect::<Vec<_>>().join(" ")
@@ -203,11 +315,27 @@ fn host(
     // None before the first account: the stage then offers to add one, as the
     // KRS screen does (its plate reads "Add account")
     let account = form.accounts.get(selected).cloned();
-    let portrait = account
-        .as_ref()
-        .and_then(|a| a.agent)
-        .and_then(|agent| form.portraits.get(&agent))
-        .cloned();
+    // the account's own background picture, else its portrait (the chips
+    // keep the portrait)
+    let backdrop = account.as_ref().and_then(|a| form.vulpex_backdrop.picture(ctx, &a.key()));
+    let portrait = backdrop.or_else(|| {
+        account
+            .as_ref()
+            .and_then(|a| a.agent)
+            .and_then(|agent| form.portraits.get(&agent))
+            .cloned()
+    });
+    // the animation: the picture drifts, embers rise, and a newly shown
+    // account slides in; Reduce motion (Preferences › Accessibility) keeps
+    // the stage still
+    let motion = !settings.reduce_motion;
+    let now = ctx.input(|i| i.time);
+    let entrance = match (&account, motion) {
+        (Some(account), true) => ease_out(form.vulpex_backdrop.shown_for(&account.key(), now) / ENTRANCE_SECONDS),
+        _ => 1.0,
+    };
+    let t = now as f32;
+    let key = account.as_ref().map(|a| a.key());
 
     egui::Area::new(Id::unique("host_hero"))
         .order(egui::Order::Background)
@@ -222,46 +350,27 @@ fn host(
             let painter = ui.painter().clone();
             painter.rect_filled(full, 0.0, c.dark);
 
-            // the slab behind the picture
-            let slab_top = full.min.y + 118.0 * u;
-            // at 80 % of the height, and always 4 units above the account
-            // chips (the bottom line rises above the footer on a short window);
-            // the slanted edge keeps its slope
-            let slab_bottom = (full.min.y + h * 0.80).min(bottom_line - 136.0 * u);
-            let along = (slab_bottom - slab_top) / (full.min.y + h * 0.80 - slab_top);
-            let slab = vec![
-                egui::pos2(full.min.x, slab_top),
-                egui::pos2(full.min.x + w * 0.50, slab_top),
-                egui::pos2(full.min.x + w * (0.50 - 0.16 * along), slab_bottom),
-                egui::pos2(full.min.x, slab_bottom),
-            ];
-            painter.add(egui::Shape::convex_polygon(slab, c.slab, egui::Stroke::NONE));
-            fade(
-                &painter,
-                Rect::from_min_max(
-                    egui::pos2(full.min.x, full.min.y + h * 0.45),
-                    egui::pos2(full.min.x + w * 0.50, slab_bottom),
-                ),
-                Color32::TRANSPARENT,
-                c.dark.gamma_multiply(200.0 / 255.0),
-                false,
-            );
-
-            // the portrait of the account
-            let picture = Rect::from_min_max(
-                egui::pos2(full.min.x + w * 0.27, full.min.y),
-                egui::pos2(full.min.x + w * 0.70, bottom_line),
-            );
+            // the picture of the account, over the whole left of the stage
+            // up to the controls (the slab lies over its left part)
+            let picture = Rect::from_min_max(egui::pos2(full.min.x, full.min.y), egui::pos2(full.min.x + w * 0.70, bottom_line));
             match &portrait {
                 Some(texture) => {
-                    painter.image(texture.id(), picture, cover_uv(texture.size_vec2(), picture), widgets::PICTURE_TINT);
+                    let uv = cover_uv(texture.size_vec2(), picture);
+                    let uv = if motion { drift(uv, t) } else { uv };
+                    painter.image(
+                        texture.id(),
+                        picture,
+                        uv,
+                        widgets::PICTURE_TINT.gamma_multiply(0.35 + 0.65 * entrance),
+                    );
                     let edge = w * 0.05;
+                    // darker under the top line, so the name of the viewer reads
                     fade(
                         &painter,
-                        Rect::from_min_max(picture.min, egui::pos2(picture.min.x + edge, picture.max.y)),
-                        c.dark.gamma_multiply(170.0 / 255.0),
+                        Rect::from_min_max(picture.min, egui::pos2(picture.max.x, picture.min.y + h * 0.16)),
+                        c.dark.gamma_multiply(200.0 / 255.0),
                         Color32::TRANSPARENT,
-                        true,
+                        false,
                     );
                     fade(
                         &painter,
@@ -291,6 +400,41 @@ fn host(
                 }
             }
 
+            // the slab over the left of the picture: solid Copper on the left,
+            // fading out to the right so the picture shows through; it slides
+            // in with a newly shown account
+            let slab_top = full.min.y + 118.0 * u;
+            // at 80 % of the height, and always 4 units above the account
+            // chips (the bottom line rises above the footer on a short window);
+            // the slanted edge keeps its slope
+            let slab_bottom = (full.min.y + h * 0.80).min(bottom_line - 136.0 * u);
+            let along = (slab_bottom - slab_top) / (full.min.y + h * 0.80 - slab_top);
+            let shift = -(1.0 - entrance) * w * 0.5;
+            slab(
+                &painter,
+                full.min.x + shift,
+                slab_top,
+                slab_bottom,
+                // a short fade, slanted like the slab's edge used to be
+                (w * 0.24, w * (0.24 - 0.08 * along)),
+                (w * 0.33, w * (0.33 - 0.08 * along)),
+                c.slab.gamma_multiply(entrance.max(0.0)),
+            );
+            // darker towards its bottom left corner, under the name
+            corner_shade(
+                &painter,
+                Rect::from_min_max(
+                    egui::pos2(full.min.x + shift, full.min.y + h * 0.45),
+                    egui::pos2(full.min.x + w * 0.42 + shift, slab_bottom),
+                ),
+                c.dark.gamma_multiply(200.0 / 255.0 * entrance),
+            );
+
+            // embers rising over the stage
+            if motion {
+                embers(&painter, full, bottom_line, u, t, [c.slab, c.slab_lit]);
+            }
+
             // the top line: the name of the viewer, and two hairlines
             let top = full.min.y + 30.0 * u;
             let wordmark = vulpex_brand::NAME.to_uppercase().replace(' ', "  //  ");
@@ -303,10 +447,7 @@ fn host(
             );
             let line_y = full.min.y + 68.0 * u;
             painter.line_segment(
-                [
-                    egui::pos2(full.min.x + margin, line_y),
-                    egui::pos2(picture.min.x + w * 0.05, line_y),
-                ],
+                [egui::pos2(full.min.x + margin, line_y), egui::pos2(full.min.x + w * 0.32, line_y)],
                 rule,
             );
             painter.line_segment(
@@ -334,15 +475,24 @@ fn host(
             let base = full.min.y + h * 0.765;
             let lines: Vec<&String> = [&first, &rest].into_iter().filter(|l| !l.is_empty()).collect();
             for (i, line) in lines.iter().rev().enumerate() {
-                let at = egui::pos2(full.min.x + margin + 16.0 * u, base - i as f32 * size * 0.92);
+                let at = egui::pos2(
+                    full.min.x + margin + 16.0 * u - (1.0 - entrance) * 60.0 * u,
+                    base - i as f32 * size * 0.92,
+                );
                 painter.text(
                     at + egui::vec2(0.0, 5.0 * u),
                     egui::Align2::LEFT_BOTTOM,
                     line.as_str(),
                     display(size),
-                    c.dark.gamma_multiply(150.0 / 255.0),
+                    c.dark.gamma_multiply(150.0 / 255.0 * entrance),
                 );
-                hero = hero.union(painter.text(at, egui::Align2::LEFT_BOTTOM, line.as_str(), display(size), c.white));
+                hero = hero.union(painter.text(
+                    at,
+                    egui::Align2::LEFT_BOTTOM,
+                    line.as_str(),
+                    display(size),
+                    c.white.gamma_multiply(entrance),
+                ));
             }
 
             // the accounts
@@ -566,6 +716,15 @@ fn host(
                 rule,
             );
         });
+    if let Some(key) = key {
+        background_button(ctx, p, &mut form.vulpex_backdrop, key);
+    }
+    if motion {
+        // ~30 images/s are plenty for the drift and the embers
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    } else if entrance < 1.0 {
+        ctx.request_repaint();
+    }
     if let Some((previous, account)) = edited {
         let grid_changed = previous.0 != account.uri;
         form.accounts[selected] = account.clone();
@@ -647,4 +806,30 @@ fn host(
         super::super::manager::show(ctx, p, icons, settings, form);
     }
     action
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::{drift, ease_out};
+    use egui::{Rect, pos2};
+
+    #[test]
+    fn the_entrance_eases_from_0_to_1() {
+        assert_eq!(ease_out(-1.0), 0.0);
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert_eq!(ease_out(3.0), 1.0);
+        assert!(ease_out(0.5) > 0.5);
+    }
+
+    #[test]
+    fn the_drift_starts_still_and_stays_inside_the_picture() {
+        let uv = Rect::from_min_max(pos2(0.1, 0.0), pos2(0.9, 0.7));
+        assert_eq!(drift(uv, 0.0), uv);
+        for step in 0..2000 {
+            let shown = drift(uv, step as f32 * 0.37);
+            assert!(uv.expand(1e-5).contains_rect(shown), "{shown:?} at step {step}");
+            assert!(shown.width() >= uv.width() / 1.05 - 1e-5);
+        }
+    }
 }

@@ -2391,7 +2391,7 @@ fn export_set_file(cfg: &Settings, with_view: bool) -> (String, bool) {
     let Some(path) = rfd::FileDialog::new()
         .set_title(tr!("combat-editor-export-set"))
         .set_file_name(format!("{stem}.json"))
-        .add_filter("Aurora marker set", &["json"])
+        .add_filter("Vulpex marker set", &["json"])
         .save_file()
     else {
         return (String::new(), true);
@@ -2406,7 +2406,7 @@ fn export_set_file(cfg: &Settings, with_view: bool) -> (String, bool) {
 fn import_set_file(cfg: &mut Settings) -> Option<(String, bool)> {
     let path = rfd::FileDialog::new()
         .set_title(tr!("combat-editor-import-set"))
-        .add_filter("Aurora marker set", &["json"])
+        .add_filter("Vulpex marker set", &["json"])
         .pick_file()?;
     let read = std::fs::metadata(&path)
         .ok()

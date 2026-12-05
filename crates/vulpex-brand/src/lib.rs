@@ -34,6 +34,10 @@ pub mod colors {
     pub const APRICOT: &str = "#FFD1A8";
     pub const GRAPHITE: &str = "#191C20";
     pub const CHALK: &str = "#FAF5EF";
+    /// Halfway from Copper to Apricot: the middle of the brand gradient.
+    pub const PEACH: &str = "#F8AE7E";
+    /// Halfway from Copper to Graphite: the deep curtains of the night sky.
+    pub const EMBER: &str = "#85543A";
 }
 
 /// The viewer's short name.
