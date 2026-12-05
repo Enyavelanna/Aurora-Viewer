@@ -14,6 +14,7 @@ pub(crate) mod ping_ui;
 pub(crate) mod pings;
 pub(crate) mod sets;
 pub(crate) mod tactical;
+pub(crate) mod tactical_map;
 pub(crate) mod transfer;
 pub(crate) mod ui;
 pub(crate) mod undo;

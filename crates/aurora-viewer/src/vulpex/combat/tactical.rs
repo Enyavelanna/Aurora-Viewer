@@ -200,6 +200,9 @@ pub(crate) struct Session {
     /// by the Combat window's tabs, the library (`store_set`, `import_set`,
     /// `sets_panel`), the editor's map view and the mini-map's menu.
     pub unsaved: bool,
+    /// Where Combat deaths happened lately: the danger zones of the
+    /// tactical mini-map (`tactical_map`).
+    pub danger: Vec<super::tactical_map::Danger>,
 }
 impl Clone for Session {
     fn clone(&self) -> Self {
@@ -665,6 +668,11 @@ pub(crate) struct Settings {
     pub sound_volume: f32,
     pub fixed_center: bool,
     pub map_view: MapView,
+    /// The look of the mini-map in Combat mode (`tactical_map`).
+    pub map_style: super::tactical_map::Style,
+    /// Metres above and below you that the tactical mini-map counts as your
+    /// level; what is past them is another level, not drawn.
+    pub level_band: f32,
     /// The live session: never written to the settings file.
     #[serde(skip)]
     pub session: Session,
@@ -715,6 +723,8 @@ impl Default for Settings {
             sound_volume: 0.7,
             fixed_center: false,
             map_view: MapView::default(),
+            map_style: Default::default(),
+            level_band: super::tactical_map::LEVEL_BAND,
             session: Session::default(),
         }
     }

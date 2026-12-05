@@ -193,6 +193,8 @@ pub struct MiniMap {
     /// Avatars ringed as selected: the People window's map only
     /// (LLNetMap::setSelected), the floater never sets them.
     selected: Vec<Uuid>,
+    /// Vulpex: the blocks of the tactical look (Combat mode).
+    tactical: crate::combat::tactical_map::Cache,
 }
 
 /// Map frame: global meters <-> screen points around the camera.
@@ -776,12 +778,15 @@ pub fn draw_tracking(painter: &egui::Painter, frame: Rect, at: Pos2, color: Colo
 }
 
 /// How an avatar shows on the map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Mark {
     /// Its dot; `ring` when it is selected.
     Dot { ring: bool },
     /// Selected and out of view: an arrow on the border.
     Border,
+    /// Vulpex: past the edge of the tactical radar's disc, a pin on its
+    /// bezel in that direction.
+    Ring(Vec2),
 }
 
 /// The mark of an avatar at `at` on a map of `frame` (dot radius `r`):
@@ -920,6 +925,12 @@ impl MiniMap {
                 (opacity * 255.0).round() as u8,
             ))
             .inner_margin(egui::Margin::same(2));
+        // Vulpex: the tactical radar is a disc over the world, nothing behind it
+        let frame = if crate::combat::tactical_map::active(&opts.tactical) {
+            crate::combat::tactical_map::frame(frame)
+        } else {
+            frame
+        };
         // like the floaters, it keeps its corner when the viewer window
         // changes size and snaps to the other windows
         super::widgets::bare_window(
@@ -984,9 +995,15 @@ impl MiniMap {
         let now = Instant::now();
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         opts.mini_scale = opts.mini_scale.clamp(MAP_SCALE_MIN, MAP_SCALE_MAX);
+        // Vulpex: past the tactical radar's bezel the map is empty space: no
+        // wheel, tooltip, pick, click or menu there (a drag started on the
+        // disc goes on)
+        let off_disc = crate::combat::tactical_map::active(&opts.tactical)
+            && !resp.dragged()
+            && resp.hover_pos().is_some_and(|m| !crate::combat::tactical_map::on_disc(rect, m));
 
         // --- input: wheel zoom, drag pan, auto-center ---
-        if interactive && resp.hovered() {
+        if interactive && resp.hovered() && !off_disc {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 let old = opts.mini_scale;
@@ -1022,7 +1039,12 @@ impl MiniMap {
 
         let scale = opts.mini_scale;
         let ppm = scale / 256.0;
-        let rot = if opts.tactical.available() {
+        // Vulpex: Combat mode's tactical look is a radar, centred on you with
+        // your look direction up; it draws its own ground, blocks and contacts
+        let tac = crate::combat::tactical_map::active(&opts.tactical);
+        let rot = if tac {
+            cam.dir.x.atan2(cam.dir.y)
+        } else if opts.tactical.available() {
             if opts.tactical.rotate_avatar {
                 FRAC_PI_2 - world.agent.yaw
             } else {
@@ -1033,7 +1055,16 @@ impl MiniMap {
         } else {
             0.0
         };
-        let camera = to_global(world, cam.pos);
+        // the radar follows you, unless its centre was fixed on purpose
+        // (Combat › Mini-map › Keep the map centre fixed, for the markers)
+        let camera = if tac {
+            if !opts.tactical.fixed_center {
+                self.pan = Vec2::ZERO;
+            }
+            to_global(world, world.agent.position)
+        } else {
+            to_global(world, cam.pos)
+        };
         if opts.tactical.available() && opts.tactical.fixed_center {
             if self.recenter {
                 self.fixed_origin = Some(to_global(world, world.agent.position));
@@ -1053,6 +1084,10 @@ impl MiniMap {
         let main = world.main_region;
         let mut regions: Vec<_> = world.regions.values().collect();
         regions.sort_by_key(|r| Some(r.handle) == main);
+        if tac {
+            regions.clear();
+            self.tactical.under(&painter, &view, rect, world, &mut opts.tactical, now);
+        }
         for r in regions {
             let (ox, oy) = aurora_net::handle_to_origin(r.handle);
             let (w, h) = (r.heightmap.size_x.max(256), r.heightmap.size_y.max(256));
@@ -1096,7 +1131,7 @@ impl MiniMap {
         let diag = rect.width().hypot(rect.height());
         let img = ((diag * 0.5).max(1.0).log2().ceil().exp2() as usize).clamp(64, 512);
         let cam_g = view.to_global(rect.center());
-        if opts.mini_objects {
+        if opts.mini_objects && !tac {
             let stale = self
                 .objects
                 .as_ref()
@@ -1122,7 +1157,7 @@ impl MiniMap {
         } else {
             self.objects = None;
         }
-        if opts.mini_property_lines {
+        if opts.mini_property_lines && !tac {
             let overlay_gen = world.map.overlay_generation;
             let stale = self.parcels.as_ref().is_none_or(|r| {
                 r.scale != scale
@@ -1159,7 +1194,10 @@ impl MiniMap {
             } else {
                 1.0
             };
-        let pointer = resp.hover_pos();
+        let pointer = resp.hover_pos().filter(|_| !off_disc);
+        // Vulpex: what is painted from here to the tracking beacon is cut to
+        // the radar's disc (contacts, markers, pings and their labels)
+        let clip_from = tac.then(|| crate::combat::tactical_map::painter_len(&painter));
         let k = super::colors::get();
         let mut closest: Option<(f32, Uuid, Vec3, bool)> = None;
         let mut under: Vec<Uuid> = Vec::new();
@@ -1181,9 +1219,22 @@ impl MiniMap {
             } else {
                 Default::default()
             };
+        let me_pos = world.agent.position;
+        let sim = crate::combat::tactical_map::main_bounds(world);
+        let radar_r = crate::combat::tactical_map::radar_radius(rect);
         for (id, pos, known) in avatars(world) {
             let g = to_global(world, pos);
             let sp = view.to_screen(g.0, g.1);
+            // Vulpex: the radar shows the sim you are on only, and pins those
+            // past its disc on the bezel
+            let pin_dir = if tac {
+                if !crate::combat::tactical_map::in_sim(sim, g) {
+                    continue;
+                }
+                crate::combat::tactical_map::ring_direction(view.center, radar_r, sp)
+            } else {
+                None
+            };
             // the avatars selected in People › Near you (LLNetMap::draw,
             // indra/newview/llnetmap.cpp, fed by FSPanelRadar::onRadarListCommitted,
             // fspanelradar.cpp): a ring in view, an arrow on the border out of
@@ -1193,10 +1244,14 @@ impl MiniMap {
             // (getSelectedValue); the rings go when the selection is cleared
             // (the Legacy Viewer keeps the last one); out of view, the
             // beacon's arrow instead of drawTrackingCircle's arc
-            let Some(mark) = avatar_mark(rect, sp, dot_r, self.selected.contains(&id)) else {
+            let Some(mark) = pin_dir
+                .map(Mark::Ring)
+                .or_else(|| avatar_mark(rect, sp, dot_r, self.selected.contains(&id)))
+            else {
                 continue;
             };
             let col = avatar_color(world, &id);
+            let classic = col;
             // unknown height: shown above while the camera is under 1020 m
             let dz = if known {
                 Some(pos.z - cam.pos.z)
@@ -1241,6 +1296,39 @@ impl MiniMap {
                     draw_tracking(&painter, rect, sp, col, 0.0, None);
                     continue;
                 }
+                Mark::Ring(dir) => {
+                    let color = if is_ally || col != classic {
+                        col
+                    } else {
+                        crate::combat::tactical_map::HOSTILE
+                    };
+                    let distance = if known {
+                        (pos - me_pos).length()
+                    } else {
+                        (pos - me_pos).truncate().length()
+                    };
+                    self.tactical.pin(dir, color, distance);
+                    continue;
+                }
+                Mark::Dot { .. } if tac => {
+                    let tag =
+                        crate::combat::tactical_map::tag(is_ally, || avatar_name(world, &id, MiniAvatarNameFormat::Display), pos, me_pos);
+                    let color = if is_ally || col != classic {
+                        col
+                    } else {
+                        crate::combat::tactical_map::HOSTILE
+                    };
+                    let dz = known.then_some(pos.z - me_pos.z);
+                    crate::combat::tactical_map::contact(
+                        &painter,
+                        sp,
+                        dot_r,
+                        color,
+                        dz,
+                        crate::combat::tactical_map::band(&opts.tactical),
+                        &tag,
+                    );
+                }
                 Mark::Dot { ring } => {
                     if opts.tactical.available() && opts.tactical.dots_enabled && opts.tactical.outline_width > 0.0 {
                         painter.circle_filled(
@@ -1276,15 +1364,36 @@ impl MiniMap {
             let sp = view.to_screen(t.x, t.y);
             draw_tracking(&painter, rect, sp, TRACK_COLOR, t.z - cam.pos.z, None);
         }
+        if let Some(from) = clip_from {
+            crate::combat::tactical_map::clip_painted(&painter, from, view.center, radar_r);
+            // the pings and the tracked place past the disc: pins on its bezel
+            let me_g = to_global(world, me_pos);
+            let pings = opts.tactical.session.pings.iter().filter(|_| opts.tactical.pings_enabled);
+            let places = pings
+                .map(|p| (p.marker.position, crate::combat::tactical::color(p.marker.color)))
+                .chain(world.map.track.iter().map(|t| ([t.x, t.y, t.z as f64], TRACK_COLOR)));
+            for (at, color) in places {
+                let sp = view.to_screen(at[0], at[1]);
+                if let Some(dir) = crate::combat::tactical_map::ring_direction(view.center, radar_r, sp) {
+                    let distance = ((at[0] - me_g.0).hypot(at[1] - me_g.1) as f32).hypot(at[2] as f32 - me_pos.z);
+                    self.tactical.pin(dir, color, distance);
+                }
+            }
+        }
 
         // --- self ---
         let me = world.agent.position;
         let gme = to_global(world, me);
-        draw_self(&painter, view.to_screen(gme.0, gme.1), dot_r, super::colors::c(k.map_me));
+        if tac {
+            crate::combat::tactical_map::me(&painter, &view, gme, world.agent.yaw, dot_r);
+        } else {
+            draw_self(&painter, view.to_screen(gme.0, gme.1), dot_r, super::colors::c(k.map_me));
+        }
 
         // --- chat rings: the region's whisper, say and shout ranges (10,
         // 20 and 100 m unless an OpenSim region says otherwise) ---
-        if k.map_ranges {
+        // (the radar has its own range rings)
+        if k.map_ranges && !tac {
             let c = view.to_screen(gme.0, gme.1);
             let ranges = crate::world::radar::chat_ranges();
             for (on, r, col) in [
@@ -1305,7 +1414,8 @@ impl MiniMap {
 
         // --- camera cone: points up when rotating, else along the camera ---
         let hfov = cam.hfov.clamp(0.1, PI * 0.95);
-        let radius = cam.far * ppm;
+        // (the radar's cone stops at the edge of its disc)
+        let radius = if tac { (cam.far * ppm).min(radar_r) } else { cam.far * ppm };
         let heading = cam.dir.y.atan2(cam.dir.x) + rot;
         let steps = ((hfov * 40.0 / TAU).round() as usize).max(1);
         let apex = view.to_screen(camera.0, camera.1);
@@ -1319,9 +1429,14 @@ impl MiniMap {
             painter.add(egui::Shape::convex_polygon(vec![apex, w[0], w[1]], FRUSTUM, Stroke::NONE));
         }
 
-        draw_directions(&painter, rect, rot);
+        if tac {
+            // the radar's bezel carries the compass
+            self.tactical.over(&painter, &view, rect, world, &opts.tactical);
+        } else {
+            draw_directions(&painter, rect, rot);
+        }
 
-        if !interactive {
+        if !interactive || off_disc {
             return actions;
         }
 

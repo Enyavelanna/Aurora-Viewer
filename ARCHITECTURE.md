@@ -2565,7 +2565,7 @@ The brand surfaces (splash, login and loading sky, login card lights, rez effect
 `vulpex/brand.rs`; the wide login stage (`vulpex/login_stage.rs`) draws each account's own background picture
 (`vulpex/login_backdrop.rs`, kept under `config_dir()/login-backgrounds`) and animates (picture drift, rising
 embers, entrance of a newly shown account; still under Reduce motion).
-Combat 2.0 lives in `vulpex/combat.rs` and `vulpex/combat/{ui,wire,awards,allies,journal,pings,ping_ui,navigation,sets,tactical,transfer,undo}.rs`,
+Combat 2.0 lives in `vulpex/combat.rs` and `vulpex/combat/{ui,wire,awards,allies,journal,pings,ping_ui,navigation,sets,tactical,tactical_map,transfer,undo}.rs`,
 with `vulpex/ui/combat_window.rs`, `combat_rewards.rs`, `combat_allies.rs`, `combat_editor.rs`, and its tabs of cards in `combat_pages.rs`, `combat_cards.rs` and `combat_sharing.rs`
 (re-exported as `crate::combat` and `crate::ui::combat_*`).
 `combat/allies.rs` resolves who counts as an ally (the ticked residents, shared with the Sharing teammates, the worn
@@ -2577,6 +2577,11 @@ opponent-record rules; `combat/journal.rs` keeps the full session in memory and 
 log on a background writer. `combat/tactical.rs` keeps the saved mini-map tool settings apart from the live
 `tactical::Session` (pings in flight and their queues, cooldowns and replay guards, marker set transfers, undo
 history, drawing and editing gestures), which one `reset` ends at logout and which never reaches the settings file.
+`combat/tactical_map.rs` is the mini-map's tactical look in Combat mode, drawn as a radar centred on you with your
+look direction up (no terrain: the outlines of the blocks at your level, the lettered grid of the current sim,
+tagged contacts, danger zones where deaths happened, range rings, a compass bezel with pins for the avatars of the
+current sim past the disc); `ui/minimap.rs` calls it through short hooks (`active`, `Cache::under`, `pin` and
+`over`, `main_bounds`, `in_sim`, `ring_direction`, `contact`, `me`).
 `vulpex/map_export.rs` saves the annotated map: the save dialog first, then
 copies of what the picture needs (`ui/minimap.rs` `ExportInputs`: the terrain, the objects already picked and
 coloured, the parcel overlays) go to a worker that rasterises, renders the markers (`combat/export.rs`) and writes
